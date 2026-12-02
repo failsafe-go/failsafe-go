@@ -89,18 +89,22 @@ func (t *priorityThrottler[R]) AcquirePermitWithPriority(priority priority.Prior
 }
 
 func (t *priorityThrottler[R]) AcquirePermitWithLevel(level int) error {
+	// Record the level whether or not we admit it, so the tracker reflects the mix of traffic being
+	// offered rather than only what survived. A survivor's view leans high, dragging the threshold up
+	// with it, which sheds more than the rejection rate asks and persists after the backend recovers.
+	t.prioritizer.LevelTracker.RecordLevel(level)
+
 	// Try to acquire through prioritizer
 	if level >= t.prioritizer.RejectionThreshold() {
-		t.prioritizer.LevelTracker.RecordLevel(level)
 		return nil
 	}
 
 	// Maintain min flow to prevent starvation
 	if rand.Float64() < 1.0-t.maxRejectionRate {
-		t.prioritizer.LevelTracker.RecordLevel(level)
 		return nil
 	}
 
+	t.RecordFailure()
 	return ErrExceeded
 }
 
