@@ -10,28 +10,33 @@ import (
 type executor[R any] struct {
 	policy.BaseExecutor[R]
 	*circuitBreaker[R]
+
+	// The generation in which the permit for this execution was acquired.
+	generation uint64
 }
 
 var _ policy.Executor[any] = &executor[any]{}
 
 func (e *executor[R]) PreExecute(_ policy.ExecutionInternal[R]) *common.PolicyResult[R] {
-	if !e.TryAcquirePermit() {
+	e.mu.Lock()
+	generation, acquired := e.acquirePermit()
+	e.mu.Unlock()
+	if !acquired {
 		return internal.FailureResult[R](ErrOpen)
 	}
+	e.generation = generation
 	return nil
 }
 
 func (e *executor[R]) OnSuccess(exec policy.ExecutionInternal[R], result *common.PolicyResult[R]) {
 	e.BaseExecutor.OnSuccess(exec, result)
-	e.RecordSuccess()
+	e.recordSuccessIn(e.generation)
 }
 
 func (e *executor[R]) OnFailure(exec policy.ExecutionInternal[R], result *common.PolicyResult[R]) *common.PolicyResult[R] {
 	e.BaseExecutor.OnFailure(exec, result)
-	e.mu.Lock()
-	defer e.mu.Unlock()
 
 	// Wrap the result in the execution, so it's available when computing a delay
-	e.recordFailure(exec.CopyWithResult(result))
+	e.recordFailureIn(e.generation, exec.CopyWithResult(result))
 	return result
 }
