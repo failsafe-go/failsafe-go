@@ -170,6 +170,10 @@ type circuitBreaker[R any] struct {
 
 	// Guarded by mu
 	state circuitState[R]
+
+	// Guarded by mu. Identifies the current state instance, so that the result of an execution admitted in an earlier
+	// state can be told apart from one admitted in the current state.
+	generation uint64
 }
 
 func (*circuitBreaker[R]) ResultAgnostic() {}
@@ -280,6 +284,28 @@ func (cb *circuitBreaker[R]) RecordSuccess() {
 	cb.recordSuccess()
 }
 
+// Records a success for an execution that acquired its permit in the given generation, and ignores it if the breaker
+// has transitioned since, since the permit came from a state that is no longer current.
+func (cb *circuitBreaker[R]) recordSuccessIn(generation uint64) {
+	cb.mu.Lock()
+	defer cb.mu.Unlock()
+	if generation != cb.generation {
+		return
+	}
+	cb.recordSuccess()
+}
+
+// Records a failure for an execution that acquired its permit in the given generation, and ignores it if the breaker
+// has transitioned since, since the permit came from a state that is no longer current.
+func (cb *circuitBreaker[R]) recordFailureIn(generation uint64, exec failsafe.Execution[R]) {
+	cb.mu.Lock()
+	defer cb.mu.Unlock()
+	if generation != cb.generation {
+		return
+	}
+	cb.recordFailure(exec)
+}
+
 func (cb *circuitBreaker[R]) ToExecutor(_ R) any {
 	cbe := &executor[R]{
 		BaseExecutor: policy.BaseExecutor[R]{
@@ -297,6 +323,7 @@ func (cb *circuitBreaker[R]) ToExecutor(_ R) any {
 func (cb *circuitBreaker[R]) transitionTo(newState State, exec failsafe.Execution[R], listener func(StateChangedEvent)) {
 	currentState := cb.state
 	if currentState.state() != newState {
+		cb.generation++
 		switch newState {
 		case ClosedState:
 			cb.state = newClosedState(cb)
@@ -357,6 +384,16 @@ func (m *eventMetrics) SuccessRate() float64 {
 // Requires external locking.
 func (cb *circuitBreaker[R]) tryAcquirePermit() bool {
 	return cb.state.tryAcquirePermit()
+}
+
+// Acquires a permit and returns the generation it was acquired in.
+//
+// Requires external locking.
+func (cb *circuitBreaker[R]) acquirePermit() (uint64, bool) {
+	if !cb.tryAcquirePermit() {
+		return 0, false
+	}
+	return cb.generation, true
 }
 
 // getDelay returns the delay to wait in the OpenState before transitioning to HalfOpenState. It resolves the base
