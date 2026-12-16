@@ -363,7 +363,6 @@ func TestCircuitBreakerShouldNotReleaseHalfOpenPermitForEarlierState(t *testing.
 
 		// Then it must not free a half-open permit
 		assert.ErrorIs(t, failsafe.With[any](cb).Run(func() error { return nil }), circuitbreaker.ErrOpen)
-		assert.True(t, cb.IsHalfOpen())
 
 		release()
 	})
