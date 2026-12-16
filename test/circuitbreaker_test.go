@@ -283,79 +283,27 @@ func BenchmarkTimedCircuitBreakerConstruction(b *testing.B) {
 }
 
 // Should not release a half-open permit for an execution that was admitted in an earlier state.
-func TestCircuitBreakerShouldNotReleaseHalfOpenPermitForEarlierExecution(t *testing.T) {
-	// Given
-	cb := circuitbreaker.NewBuilder[any]().
-		WithFailureThreshold(1).
-		WithSuccessThreshold(2).
-		WithDelay(50 * time.Millisecond).
-		Build()
+// A permit acquired in an earlier breaker state must not free a permit of the
+// current one.
+func TestCircuitBreakerShouldNotReleaseHalfOpenPermitForEarlierState(t *testing.T) {
+	newBreaker := func() circuitbreaker.CircuitBreaker[any] {
+		return circuitbreaker.NewBuilder[any]().
+			WithFailureThreshold(1).
+			WithSuccessThreshold(2).
+			WithDelay(50 * time.Millisecond).
+			Build()
+	}
 
-	// An execution admitted while the breaker is closed, held in flight
-	releaseEarlier := make(chan struct{})
-	earlierRunning := make(chan struct{})
-	earlierDone := make(chan struct{})
-	go func() {
-		defer close(earlierDone)
-		failsafe.With[any](cb).Run(func() error {
-			close(earlierRunning)
-			<-releaseEarlier
-			return nil
-		})
-	}()
-	<-earlierRunning
+	// openBreaker fails one execution and waits out the delay, leaving the
+	// breaker ready to hand out its half-open permits.
+	openBreaker := func(cb circuitbreaker.CircuitBreaker[any]) {
+		assert.ErrorIs(t, failsafe.With[any](cb).Run(func() error { return testutil.ErrInvalidArgument }), testutil.ErrInvalidArgument)
+		time.Sleep(60 * time.Millisecond)
+	}
 
-	// A failure opens the breaker
-	assert.ErrorIs(t, failsafe.With[any](cb).Run(func() error { return testutil.ErrInvalidArgument }), testutil.ErrInvalidArgument)
-	assert.True(t, cb.IsOpen())
-
-	// Once the delay elapses, two trial executions take both half-open permits
-	time.Sleep(60 * time.Millisecond)
-	releaseTrials := make(chan struct{})
-	trialsRunning := make(chan struct{}, 2)
-	trialsDone := make(chan struct{})
-	go func() {
-		defer close(trialsDone)
-		var wg sync.WaitGroup
-		for range 2 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				failsafe.With[any](cb).Run(func() error {
-					trialsRunning <- struct{}{}
-					<-releaseTrials
-					return nil
-				})
-			}()
-		}
-		wg.Wait()
-	}()
-	<-trialsRunning
-	<-trialsRunning
-	assert.True(t, cb.IsHalfOpen())
-
-	// When the execution admitted while closed succeeds
-	close(releaseEarlier)
-	<-earlierDone
-
-	// Then it must not free a half-open permit
-	assert.ErrorIs(t, failsafe.With[any](cb).Run(func() error { return nil }), circuitbreaker.ErrOpen)
-	assert.True(t, cb.IsHalfOpen())
-
-	close(releaseTrials)
-	<-trialsDone
-}
-
-// Should not release a half-open permit for a trial of an earlier half-open period.
-func TestCircuitBreakerShouldNotReleaseHalfOpenPermitForEarlierHalfOpenTrial(t *testing.T) {
-	// Given
-	cb := circuitbreaker.NewBuilder[any]().
-		WithFailureThreshold(1).
-		WithSuccessThreshold(2).
-		WithDelay(50 * time.Millisecond).
-		Build()
-
-	startTrial := func(release chan struct{}, err error) (started chan struct{}, done chan struct{}) {
+	// startTrial runs one execution in its own goroutine, and returns a channel
+	// closed once it started and one closed once it finished.
+	startTrial := func(cb circuitbreaker.CircuitBreaker[any], release chan struct{}, err error) (started, done chan struct{}) {
 		started = make(chan struct{})
 		done = make(chan struct{})
 		go func() {
@@ -369,53 +317,84 @@ func TestCircuitBreakerShouldNotReleaseHalfOpenPermitForEarlierHalfOpenTrial(t *
 		return started, done
 	}
 
-	// A failure opens the breaker
-	assert.ErrorIs(t, failsafe.With[any](cb).Run(func() error { return testutil.ErrInvalidArgument }), testutil.ErrInvalidArgument)
-	time.Sleep(60 * time.Millisecond)
-
-	// The first half-open period: one trial fails and re-opens the breaker, the other is left running
-	failingRelease := make(chan struct{})
-	earlierRelease := make(chan struct{})
-	failingStarted, failingDone := startTrial(failingRelease, testutil.ErrInvalidArgument)
-	earlierStarted, _ := startTrial(earlierRelease, nil)
-	<-failingStarted
-	<-earlierStarted
-	close(failingRelease)
-	<-failingDone
-	assert.True(t, cb.IsOpen())
-
-	// The second half-open period takes both permits
-	time.Sleep(60 * time.Millisecond)
-	releaseTrials := make(chan struct{})
-	trialsRunning := make(chan struct{}, 2)
-	trialsDone := make(chan struct{})
-	go func() {
-		defer close(trialsDone)
-		var wg sync.WaitGroup
-		for range 2 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				failsafe.With[any](cb).Run(func() error {
-					trialsRunning <- struct{}{}
-					<-releaseTrials
-					return nil
-				})
-			}()
+	// holdBothPermits starts two trials that take both half-open permits and
+	// keeps them in flight until the returned function is called.
+	holdBothPermits := func(cb circuitbreaker.CircuitBreaker[any]) (release func()) {
+		releaseTrials := make(chan struct{})
+		running := make(chan struct{}, 2)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			var wg sync.WaitGroup
+			for range 2 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					failsafe.With[any](cb).Run(func() error {
+						running <- struct{}{}
+						<-releaseTrials
+						return nil
+					})
+				}()
+			}
+			wg.Wait()
+		}()
+		<-running
+		<-running
+		assert.True(t, cb.IsHalfOpen())
+		return func() {
+			close(releaseTrials)
+			<-done
 		}
-		wg.Wait()
-	}()
-	<-trialsRunning
-	<-trialsRunning
-	assert.True(t, cb.IsHalfOpen())
+	}
 
-	// When the trial of the first half-open period succeeds
-	close(earlierRelease)
-	time.Sleep(20 * time.Millisecond)
+	t.Run("should not release a half-open permit for an execution admitted while closed", func(t *testing.T) {
+		// Given
+		cb := newBreaker()
+		releaseEarlier := make(chan struct{})
+		earlierStarted, earlierDone := startTrial(cb, releaseEarlier, nil)
+		<-earlierStarted
+		openBreaker(cb)
+		release := holdBothPermits(cb)
 
-	// Then it must not free a permit of the second half-open period
-	assert.ErrorIs(t, failsafe.With[any](cb).Run(func() error { return nil }), circuitbreaker.ErrOpen)
+		// When the execution admitted while closed succeeds
+		close(releaseEarlier)
+		<-earlierDone
 
-	close(releaseTrials)
-	<-trialsDone
+		// Then it must not free a half-open permit
+		assert.ErrorIs(t, failsafe.With[any](cb).Run(func() error { return nil }), circuitbreaker.ErrOpen)
+		assert.True(t, cb.IsHalfOpen())
+
+		release()
+	})
+
+	t.Run("should not release a half-open permit for a trial of an earlier half-open period", func(t *testing.T) {
+		// Given
+		cb := newBreaker()
+		openBreaker(cb)
+
+		// The first half-open period: one trial fails and re-opens the breaker, the other is left running
+		failingRelease := make(chan struct{})
+		earlierRelease := make(chan struct{})
+		failingStarted, failingDone := startTrial(cb, failingRelease, testutil.ErrInvalidArgument)
+		earlierStarted, _ := startTrial(cb, earlierRelease, nil)
+		<-failingStarted
+		<-earlierStarted
+		close(failingRelease)
+		<-failingDone
+		assert.True(t, cb.IsOpen())
+		time.Sleep(60 * time.Millisecond)
+
+		// The second half-open period takes both permits
+		release := holdBothPermits(cb)
+
+		// When the trial of the first half-open period succeeds
+		close(earlierRelease)
+		time.Sleep(20 * time.Millisecond)
+
+		// Then it must not free a permit of the second half-open period
+		assert.ErrorIs(t, failsafe.With[any](cb).Run(func() error { return nil }), circuitbreaker.ErrOpen)
+
+		release()
+	})
 }
