@@ -61,7 +61,15 @@ func (e *executor[R]) Apply(innerFn func(failsafe.Execution[R]) *common.PolicyRe
 			return internal.FailureResult[R](err)
 		}
 
+		// Release the permit if innerFn panics, else it would never be returned to the limiter
+		returned := false
+		defer func() {
+			if !returned && permit != nil {
+				permit.Drop()
+			}
+		}()
 		result := innerFn(exec)
+		returned = true
 		if permit != nil {
 			// Check for cancellation during execution
 			if canceled, _ := execInternal.IsCanceledWithResult(); canceled {

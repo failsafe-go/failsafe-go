@@ -36,6 +36,21 @@ func (e *executor[R]) PreExecute(exec policy.ExecutionInternal[R]) *common.Polic
 	return nil
 }
 
+func (e *executor[R]) Apply(innerFn func(failsafe.Execution[R]) *common.PolicyResult[R]) func(failsafe.Execution[R]) *common.PolicyResult[R] {
+	return e.BaseExecutor.Apply(func(exec failsafe.Execution[R]) *common.PolicyResult[R] {
+		// Release the permit if innerFn panics, since PostExecute will not be called
+		returned := false
+		defer func() {
+			if !returned {
+				e.bulkhead.ReleasePermit()
+			}
+		}()
+		result := innerFn(exec)
+		returned = true
+		return result
+	})
+}
+
 func (e *executor[R]) PostExecute(exec policy.ExecutionInternal[R], result *common.PolicyResult[R]) *common.PolicyResult[R] {
 	if e.onReleased != nil {
 		e.onReleased(failsafe.ExecutionEvent[R]{ExecutionAttempt: exec})
