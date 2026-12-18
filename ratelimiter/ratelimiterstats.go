@@ -89,7 +89,8 @@ func (s *burstyStats[R]) acquirePermits(requestedPermits int, maxWaitTime time.D
 		elapsedPermits := elapsedPeriods * s.periodPermits
 		s.currentPeriod = newCurrentPeriod
 		if s.availablePermits < 0 {
-			s.availablePermits += elapsedPermits
+			// Pay back the deficit, without accumulating more than a single period's permits
+			s.availablePermits = min(s.periodPermits, s.availablePermits+elapsedPermits)
 		} else {
 			s.availablePermits = s.periodPermits
 		}

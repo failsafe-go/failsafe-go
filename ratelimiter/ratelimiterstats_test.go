@@ -123,6 +123,23 @@ func TestBurstyAcquirePermits(t *testing.T) {
 	assert.Equal(t, 2, s.currentPeriod)
 }
 
+// Asserts that idle periods following a deficit do not accumulate more permits than a single period allows.
+func TestBurstyShouldNotAccumulatePermitsAfterDeficit(t *testing.T) {
+	// Given 2 max permits per second and a deficit of 1
+	s, stopwatch := newBurstyLimiterStats(2, time.Second)
+	assert.Equal(t, 1000, acquireNTimes(s, 1, 3))
+	assert.Equal(t, -1, s.availablePermits)
+
+	// When 10 periods elapse
+	stopwatch.CurrentTime = testutil.MillisToNanos(10000)
+
+	// Then only a single period's permits are available
+	assert.Equal(t, 0, acquireNTimes(s, 1, 2))
+	assert.Equal(t, 0, s.availablePermits)
+	assert.Equal(t, time.Duration(-1), s.acquirePermits(1, 0))
+	assert.Equal(t, 1000, acquire(s, 1))
+}
+
 func TestShouldAcquirePermitsEqually(t *testing.T) {
 	test := func(statsFn func() (stats, *testutil.TestStopwatch)) {
 		// Given
