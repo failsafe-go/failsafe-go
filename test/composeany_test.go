@@ -6,11 +6,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/circuitbreaker"
 	"github.com/failsafe-go/failsafe-go/internal/policytesting"
 	"github.com/failsafe-go/failsafe-go/internal/testutil"
 	"github.com/failsafe-go/failsafe-go/ratelimiter"
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
+	"github.com/failsafe-go/failsafe-go/timeout"
 )
 
 func TestComposeAny(t *testing.T) {
@@ -97,5 +99,20 @@ func TestComposeAny(t *testing.T) {
 			ComposeAny(cb).
 			Get(testutil.GetFn[bool](true, nil)).
 			AssertSuccess(1, 1, true)
+	})
+}
+
+func TestWithAnyTimeoutCancelsExecution(t *testing.T) {
+	testutil.SyncTest(t, func(t *testing.T) {
+		err := failsafe.WithAny[string](timeout.New[any](time.Millisecond)).
+			RunWithExecution(func(exec failsafe.Execution[string]) error {
+				select {
+				case <-exec.Canceled():
+				case <-time.After(time.Second):
+					t.Error("execution was not canceled by the timeout")
+				}
+				return nil
+			})
+		assert.ErrorIs(t, err, timeout.ErrExceeded)
 	})
 }
