@@ -146,6 +146,13 @@ func (c *closeTracker) Close() error {
 	return nil
 }
 
+// HasStatus returns a predicate that matches responses with the status code.
+func HasStatus(status int) func(*http.Response, error) bool {
+	return func(r *http.Response, _ error) bool {
+		return r != nil && r.StatusCode == status
+	}
+}
+
 // GetRequest returns a GET request for the url.
 func GetRequest(t *testing.T, url string) *http.Request {
 	req, err := http.NewRequest(http.MethodGet, url, nil)

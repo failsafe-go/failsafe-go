@@ -129,7 +129,7 @@ func TestClientHedgePolicyClosesLoserBodies(t *testing.T) {
 		}}
 		hp := hedgepolicy.NewBuilderWithDelay[*http.Response](10 * time.Millisecond).
 			WithMaxHedges(2).
-			CancelIf(func(r *http.Response, _ error) bool { return r != nil && r.StatusCode == 200 }).
+			CancelIf(testutil.HasStatus(200)).
 			Build()
 
 		// When
@@ -180,6 +180,74 @@ func TestClientRetryPolicyWithHedgePolicyClosesBodies(t *testing.T) {
 		transport.AssertClosed(t, true, true, false)
 		testutil.AssertResponse(t, resp, err, 200, "2")
 	})
+}
+
+// Asserts that a response which arrives after a timeout is exceeded is closed, since it's not returned.
+func TestClientTimeoutClosesLateBody(t *testing.T) {
+	testutil.SyncTest(t, func(t *testing.T) {
+		// Given
+		transport := &testutil.MockTransport{Responses: []testutil.MockTransportResponse{
+			{Status: 200, Delay: 100 * time.Millisecond},
+		}}
+		to := timeout.New[*http.Response](50 * time.Millisecond)
+
+		// When
+		resp, err := NewRoundTripper(transport, to).RoundTrip(testutil.GetRequest(t, "http://example.com"))
+
+		// Then
+		assert.Nil(t, resp)
+		assert.ErrorIs(t, err, timeout.ErrExceeded)
+		transport.AssertClosed(t, true)
+	})
+}
+
+// Asserts that a response which a fallback replaces is closed, since it's not returned.
+func TestClientFallbackClosesReplacedBody(t *testing.T) {
+	// Given
+	transport := &testutil.MockTransport{Responses: []testutil.MockTransportResponse{{Status: 503}}}
+	fb := fallback.NewBuilderWithFunc(func(exec failsafe.Execution[*http.Response]) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("fallback"))}, nil
+	}).HandleIf(testutil.HasStatus(503)).Build()
+
+	// When
+	resp, err := NewRoundTripper(transport, fb).RoundTrip(testutil.GetRequest(t, "http://example.com"))
+
+	// Then
+	transport.AssertClosed(t, true)
+	testutil.AssertResponse(t, resp, err, 200, "fallback")
+}
+
+// Asserts that a response which a fallback returns as its own result is not closed.
+func TestClientFallbackKeepsReturnedBody(t *testing.T) {
+	// Given
+	transport := &testutil.MockTransport{Responses: []testutil.MockTransportResponse{{Status: 503}}}
+	fb := fallback.NewBuilderWithFunc(func(exec failsafe.Execution[*http.Response]) (*http.Response, error) {
+		return exec.LastResult(), nil
+	}).HandleIf(testutil.HasStatus(503)).Build()
+
+	// When
+	resp, err := NewRoundTripper(transport, fb).RoundTrip(testutil.GetRequest(t, "http://example.com"))
+
+	// Then
+	transport.AssertClosed(t, false)
+	testutil.AssertResponse(t, resp, err, 503, "0")
+}
+
+// Asserts that a response which a fallback returns as its own result can still be discarded by an outer retry.
+func TestClientRetryPolicyWithFallbackClosesBodies(t *testing.T) {
+	// Given
+	transport := &testutil.MockTransport{Responses: []testutil.MockTransportResponse{{Status: 503}, {Status: 200}}}
+	rp := NewRetryPolicyBuilder().WithDelay(0).Build()
+	fb := fallback.NewBuilderWithFunc(func(exec failsafe.Execution[*http.Response]) (*http.Response, error) {
+		return exec.LastResult(), nil
+	}).HandleIf(testutil.HasStatus(503)).Build()
+
+	// When
+	resp, err := NewRoundTripper(transport, rp, fb).RoundTrip(testutil.GetRequest(t, "http://example.com"))
+
+	// Then
+	transport.AssertClosed(t, true, false)
+	testutil.AssertResponse(t, resp, err, 200, "1")
 }
 
 func TestClientRetryPolicyWithRedirects(t *testing.T) {

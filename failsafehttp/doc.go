@@ -3,10 +3,12 @@
 // # Response bodies
 //
 // When a policy discards a response instead of returning it, failsafehttp reads up to 4KB of its body, so the
-// connection can be reused, and closes it. A HedgePolicy discards the responses of hedges that don't win. A RetryPolicy
-// discards a response before any retry delay, and when retries are exceeded:
+// connection can be reused, and closes it. A HedgePolicy discards the responses of hedges that don't win, a Fallback
+// discards a response that it replaces, and a Timeout discards a response that arrives after it's exceeded. A
+// RetryPolicy discards a response before any retry delay, and when retries are exceeded:
 //
-//   - OnRetryScheduled and OnRetriesExceeded listeners may read the response body, but should not close it.
+//   - Fallback funcs, OnRetryScheduled listeners, and OnRetriesExceeded listeners may read the response body, but should
+//     not close it.
 //   - OnRetry listeners receive a response whose body has already been closed.
 //   - A retrypolicy.ExceededError's LastResult has a closed body. Use ReturnLastFailure to receive the last response
 //     with its body intact, which the caller must then close.

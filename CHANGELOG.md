@@ -2,7 +2,7 @@
 
 ### Bug Fixes
 
-- Fixed #147 - `failsafehttp` should close response bodies that policies discard. Responses that a `RetryPolicy` retries, or that a `HedgePolicy` doesn't return, previously leaked their connections. Discarded bodies are now drained, up to 4KB, and closed, so their connections can be reused. Retried bodies are released before the retry delay.
+- Fixed #147 - `failsafehttp` should close response bodies that policies discard. Responses that a `RetryPolicy` retries, that a `HedgePolicy` or `Timeout` doesn't return, or that a `Fallback` replaces, previously leaked their connections. Discarded bodies are now drained, up to 4KB, and closed, so their connections can be reused. Retried bodies are released before the retry delay.
 
 ### Changes
 

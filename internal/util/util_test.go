@@ -218,6 +218,31 @@ func TestAppliesToAny(t *testing.T) {
 	}
 }
 
+func TestIsSame(t *testing.T) {
+	ptr1, ptr2 := new(int), new(int)
+	slice := []int{1}
+
+	testCases := []struct {
+		name     string
+		a        any
+		b        any
+		expected bool
+	}{
+		{"same pointer", ptr1, ptr1, true},
+		{"different pointers", ptr1, ptr2, false},
+		{"equal values", 1, 1, true},
+		{"different types", 1, "1", false},
+		{"incomparable values", slice, slice, false},
+		{"nil values", nil, nil, false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, IsSame(tc.a, tc.b))
+		})
+	}
+}
+
 func TestRoundDown(t *testing.T) {
 	assert.Equal(t, time.Duration(0), RoundDown(time.Duration(0), time.Duration(20)))
 	assert.Equal(t, time.Duration(40), RoundDown(time.Duration(40), time.Duration(20)))

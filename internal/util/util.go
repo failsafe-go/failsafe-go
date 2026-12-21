@@ -141,6 +141,14 @@ func AppliesToAny[A any, B any](biPredicates []func(A, B) bool, value1 A, value2
 	return false
 }
 
+// IsSame returns whether a and b are the same comparable value, such as the same pointer. Values that aren't comparable,
+// such as slices, are never the same.
+func IsSame[T any](a, b T) bool {
+	av, bv := any(a), any(b)
+	t := reflect.TypeOf(av)
+	return t != nil && t == reflect.TypeOf(bv) && t.Comparable() && av == bv
+}
+
 // RoundDown returns the input rounded down to the nearest interval.
 func RoundDown[T number](input T, interval T) T {
 	return input - input%interval

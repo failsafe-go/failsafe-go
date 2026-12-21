@@ -45,9 +45,13 @@ func (e *executor[R]) Apply(innerFn func(failsafe.Execution[R]) *common.PolicyRe
 		})
 
 		// Store result and ctxCancel timeout context if needed
-		if result.CompareAndSwap(nil, innerFn(execInternal)) {
+		innerResult := innerFn(execInternal)
+		if result.CompareAndSwap(nil, innerResult) {
 			timer.Stop()
 			execInternal.Cancel(nil)
+		} else {
+			// The timeout was exceeded, so the inner result won't be returned
+			internal.Discard(innerResult)
 		}
 		return e.PostExecute(execInternal, result.Load())
 	}

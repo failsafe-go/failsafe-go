@@ -3,6 +3,8 @@ package fallback
 import (
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/common"
+	"github.com/failsafe-go/failsafe-go/internal"
+	"github.com/failsafe-go/failsafe-go/internal/util"
 	"github.com/failsafe-go/failsafe-go/policy"
 )
 
@@ -23,12 +25,14 @@ func (e *executor[R]) Apply(innerFn func(failsafe.Execution[R]) *common.PolicyRe
 		if !result.Success {
 			// Check for cancellation during execution
 			if canceled, cancelResult := execInternal.IsCanceledWithResult(); canceled {
+				internal.Discard(result)
 				return cancelResult
 			}
 			// Call fallback fn
 			fallbackResult, fallbackError := e.fn(execInternal.CopyWithResult(result))
 			// Check for cancellation during fallback
 			if canceled, cancelResult := execInternal.IsCanceledWithResult(); canceled {
+				internal.Discard(result)
 				return cancelResult
 			}
 			if e.onFallbackExecuted != nil {
@@ -39,6 +43,14 @@ func (e *executor[R]) Apply(innerFn func(failsafe.Execution[R]) *common.PolicyRe
 				})
 			}
 
+			// Keep the original result's resources if the fallback returned it, else discard them
+			var discardFn func()
+			if result.DiscardFn != nil && util.IsSame(fallbackResult, result.Result) {
+				discardFn = result.DiscardFn
+			} else {
+				internal.Discard(result)
+			}
+
 			success := !e.IsFailure(fallbackResult, fallbackError)
 			result = &common.PolicyResult[R]{
 				Result:     fallbackResult,
@@ -46,6 +58,7 @@ func (e *executor[R]) Apply(innerFn func(failsafe.Execution[R]) *common.PolicyRe
 				Done:       true,
 				Success:    success,
 				SuccessAll: success,
+				DiscardFn:  discardFn,
 			}
 		}
 		return result
