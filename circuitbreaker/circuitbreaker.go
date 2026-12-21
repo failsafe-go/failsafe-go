@@ -394,6 +394,16 @@ func (cb *circuitBreaker[R]) recordFailureInState(admitted circuitState[R], exec
 	}
 }
 
+// releasePermitInState returns a permit without recording a result, if the breaker is still in the admitted state.
+// Otherwise there's nothing to release, since the current state did not admit the execution.
+func (cb *circuitBreaker[R]) releasePermitInState(admitted circuitState[R]) {
+	cb.mu.Lock()
+	defer cb.mu.Unlock()
+	if cb.state == admitted {
+		cb.state.releasePermit()
+	}
+}
+
 // getDelay returns the delay to wait in the OpenState before transitioning to HalfOpenState. It resolves the base
 // delay from the DelayFunc, else the fixed delay, else a configured random delay range, and then applies any configured
 // jitter. Jitter desynchronizes the half-open probes of many breakers that opened at the same time.

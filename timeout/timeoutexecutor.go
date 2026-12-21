@@ -8,6 +8,7 @@ import (
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/common"
 	"github.com/failsafe-go/failsafe-go/internal"
+	"github.com/failsafe-go/failsafe-go/internal/util"
 	"github.com/failsafe-go/failsafe-go/policy"
 )
 
@@ -44,12 +45,22 @@ func (e *executor[R]) Apply(innerFn func(failsafe.Execution[R]) *common.PolicyRe
 			}
 		})
 
-		// Store result and ctxCancel timeout context if needed
-		innerResult := innerFn(execInternal)
-		if result.CompareAndSwap(nil, innerResult) {
-			timer.Stop()
-			execInternal.Cancel(nil)
-		} else {
+		// Stores the result, and if the timeout wasn't exceeded first, stops the timer and cancels the timeout context
+		complete := func(r *common.PolicyResult[R]) bool {
+			if result.CompareAndSwap(nil, r) {
+				timer.Stop()
+				execInternal.Cancel(nil)
+				return true
+			}
+			return false
+		}
+
+		innerResult := util.ReleaseOnPanic(func() *common.PolicyResult[R] {
+			return innerFn(execInternal)
+		}, func() {
+			complete(&common.PolicyResult[R]{})
+		})
+		if !complete(innerResult) {
 			// The timeout was exceeded, so the inner result won't be returned
 			internal.Discard(innerResult)
 		}

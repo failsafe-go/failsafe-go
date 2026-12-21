@@ -247,3 +247,16 @@ func (s *wallClockStopwatch) Reset() {
 func Round(v float64) float64 {
 	return math.Round(v*100) / 100
 }
+
+// ReleaseOnPanic returns the result of fn, calling release first if fn panics. The panic is not recovered.
+func ReleaseOnPanic[T any](fn func() T, release func()) T {
+	returned := false
+	defer func() {
+		if !returned {
+			release()
+		}
+	}()
+	result := fn()
+	returned = true
+	return result
+}

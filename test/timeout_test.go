@@ -1,6 +1,7 @@
 package test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -228,4 +229,26 @@ func TestTimeout(t *testing.T) {
 				assert.Equal(t, 0, fbStats.Executions())
 			})
 	})
+}
+
+// Asserts that an execution that panics stops the timeout timer and cancels its context, without calling any listeners,
+// and that the panic still reaches the caller.
+func TestTimeoutShouldCleanUpOnPanic(t *testing.T) {
+	timeouts := 0
+	to := timeout.NewBuilder[any](50 * time.Millisecond).
+		OnTimeoutExceeded(func(failsafe.ExecutionDoneEvent[any]) { timeouts++ }).
+		Build()
+
+	var ctx context.Context
+	assert.PanicsWithValue(t, "test", func() {
+		_ = failsafe.With[any](to).RunWithExecution(func(exec failsafe.Execution[any]) error {
+			ctx = exec.Context()
+			panic("test")
+		})
+	})
+
+	// Wait past the timeout limit
+	time.Sleep(100 * time.Millisecond)
+	assert.Equal(t, 0, timeouts)
+	assert.Error(t, ctx.Err())
 }

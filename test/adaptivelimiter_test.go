@@ -377,15 +377,27 @@ func waitForLimiterToEmpty(t *testing.T, metrics adaptivelimiter.Metrics) {
 }
 
 // Asserts that an execution that panics releases its permit, and that the panic still reaches the caller.
-func TestAdaptiveLimiterShouldReleasePermitOnPanic(t *testing.T) {
-	limiter := adaptivelimiter.NewBuilder[any]().WithLimits(1, 1, 1).Build()
-	executor := failsafe.With[any](limiter)
+func TestLimitersShouldReleasePermitOnPanic(t *testing.T) {
+	test := func(t *testing.T, limiter interface {
+		failsafe.Policy[any]
+		Inflight() int
+	}) {
+		executor := failsafe.With[any](limiter)
 
-	assert.PanicsWithValue(t, "test", func() {
-		_ = executor.Run(func() error { panic("test") })
+		assert.PanicsWithValue(t, "test", func() {
+			_ = executor.Run(func() error { panic("test") })
+		})
+
+		assert.Equal(t, 0, limiter.Inflight())
+		assert.NoError(t, executor.Run(func() error { return nil }))
+		assert.Equal(t, 0, limiter.Inflight())
+	}
+
+	builder := adaptivelimiter.NewBuilder[any]().WithLimits(1, 1, 1)
+	t.Run("adaptive limiter", func(t *testing.T) {
+		test(t, builder.Build())
 	})
-
-	assert.Equal(t, 0, limiter.Inflight())
-	assert.NoError(t, executor.Run(func() error { return nil }))
-	assert.Equal(t, 0, limiter.Inflight())
+	t.Run("priority limiter", func(t *testing.T) {
+		test(t, builder.BuildPrioritized(adaptivelimiter.NewPrioritizer()))
+	})
 }

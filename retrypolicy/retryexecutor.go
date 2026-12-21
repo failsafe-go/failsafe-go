@@ -35,13 +35,20 @@ func (e *executor[R]) Apply(innerFn func(failsafe.Execution[R]) *common.PolicyRe
 			defer e.budget.ReleaseExecution()
 		}
 
-		for {
-			// Perform the execution
-			result := innerFn(exec)
-
+		releaseBudgetPermit := func() {
 			if isRetry && e.budget != nil {
 				e.budget.ReleasePermit()
 			}
+		}
+
+		for {
+			// Perform the execution
+			result := util.ReleaseOnPanic(func() *common.PolicyResult[R] {
+				return innerFn(exec)
+			}, releaseBudgetPermit)
+
+			// Release budget permit if needed
+			releaseBudgetPermit()
 
 			// Check for cancellation during execution
 			if canceled, cancelResult := execInternal.IsCanceledWithResult(); canceled {

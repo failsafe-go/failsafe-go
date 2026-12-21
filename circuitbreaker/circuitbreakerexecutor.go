@@ -4,6 +4,7 @@ import (
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/common"
 	"github.com/failsafe-go/failsafe-go/internal"
+	"github.com/failsafe-go/failsafe-go/internal/util"
 	"github.com/failsafe-go/failsafe-go/policy"
 )
 
@@ -28,7 +29,12 @@ func (e *executor[R]) Apply(innerFn func(failsafe.Execution[R]) *common.PolicyRe
 			return internal.FailureResult[R](ErrOpen)
 		}
 
-		result := innerFn(exec)
+		result := util.ReleaseOnPanic(func() *common.PolicyResult[R] {
+			return innerFn(exec)
+		}, func() {
+			e.releasePermitInState(admitted)
+		})
+
 		attempt := &executor[R]{BaseExecutor: e.BaseExecutor, circuitBreaker: e.circuitBreaker, admitted: admitted}
 		attempt.Executor = attempt
 		return attempt.PostExecute(exec.(policy.ExecutionInternal[R]), result)

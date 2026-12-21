@@ -8,6 +8,7 @@
 - Fixed #150 - `WithAny` and `ComposeAny` now pass the inner policy's execution to the user function, so cancellation from a `Timeout` reaches `exec.Canceled()`.
 - Fixed #148 - A `CircuitBreaker` now ignores results from executions that were admitted in an earlier state. Previously, a late result could release a half-open permit it never took, allowing extra trial executions, and count toward the half-open thresholds.
 - Fixed #155 - A bursty `RateLimiter` no longer accumulates more than one period's permits after a deficit. Thanks to @RajivRanganath for the fix.
+- Fixed #153 - Executions that panic now release their `Bulkhead`, `AdaptiveLimiter`, `CircuitBreaker`, and retry budget permits, and stop their `Timeout` timer. Thanks to @susheelg1197 for the fix for `Bulkhead` and `AdaptiveLimiter`.
 
 ### Changes
 

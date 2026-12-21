@@ -348,3 +348,25 @@ func TestCircuitBreakerHedgedAttemptsDoNotShareState(t *testing.T) {
 	}
 	assert.True(t, cb.IsClosed())
 }
+
+// Asserts that an execution that panics in a half-open breaker returns its permit without recording a result, so the
+// breaker doesn't run out of permits, and that the panic still reaches the caller.
+func TestCircuitBreakerShouldReleasePermitOnPanic(t *testing.T) {
+	cb := circuitbreaker.NewBuilder[any]().WithFailureThreshold(1).WithSuccessThreshold(1).Build()
+	cb.HalfOpen()
+	executor := failsafe.With[any](cb)
+
+	// Panic more times than the breaker has half-open permits
+	for i := 0; i < 3; i++ {
+		assert.PanicsWithValue(t, "test", func() {
+			_ = executor.Run(func() error {
+				panic("test")
+			})
+		})
+	}
+
+	// The breaker is still half-open and admits an execution, which then closes it
+	assert.True(t, cb.IsHalfOpen())
+	assert.NoError(t, executor.Run(func() error { return nil }))
+	assert.True(t, cb.IsClosed())
+}

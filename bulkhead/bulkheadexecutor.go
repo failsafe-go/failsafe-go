@@ -6,6 +6,7 @@ import (
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/common"
 	"github.com/failsafe-go/failsafe-go/internal"
+	"github.com/failsafe-go/failsafe-go/internal/util"
 	"github.com/failsafe-go/failsafe-go/policy"
 )
 
@@ -38,16 +39,9 @@ func (e *executor[R]) PreExecute(exec policy.ExecutionInternal[R]) *common.Polic
 
 func (e *executor[R]) Apply(innerFn func(failsafe.Execution[R]) *common.PolicyResult[R]) func(failsafe.Execution[R]) *common.PolicyResult[R] {
 	return e.BaseExecutor.Apply(func(exec failsafe.Execution[R]) *common.PolicyResult[R] {
-		// Release the permit if innerFn panics, since PostExecute will not be called
-		returned := false
-		defer func() {
-			if !returned {
-				e.bulkhead.ReleasePermit()
-			}
-		}()
-		result := innerFn(exec)
-		returned = true
-		return result
+		return util.ReleaseOnPanic(func() *common.PolicyResult[R] {
+			return innerFn(exec)
+		}, e.bulkhead.ReleasePermit)
 	})
 }
 

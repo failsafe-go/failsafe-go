@@ -341,3 +341,20 @@ func TestLog10Func(t *testing.T) {
 		})
 	}
 }
+
+func TestReleaseOnPanic(t *testing.T) {
+	t.Run("should not release when fn returns", func(t *testing.T) {
+		released := false
+		result := ReleaseOnPanic(func() int { return 1 }, func() { released = true })
+		assert.Equal(t, 1, result)
+		assert.False(t, released)
+	})
+
+	t.Run("should release and keep panicking when fn panics", func(t *testing.T) {
+		released := false
+		assert.PanicsWithValue(t, "test", func() {
+			ReleaseOnPanic(func() int { panic("test") }, func() { released = true })
+		})
+		assert.True(t, released)
+	})
+}

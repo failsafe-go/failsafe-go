@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/failsafe-go/failsafe-go"
+	"github.com/failsafe-go/failsafe-go/budget"
 	"github.com/failsafe-go/failsafe-go/internal/policytesting"
 	"github.com/failsafe-go/failsafe-go/internal/testutil"
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
@@ -183,4 +184,23 @@ func BenchmarkRetryPolicyExecution(b *testing.B) {
 			return testutil.ErrInvalidState
 		})
 	}
+}
+
+// Asserts that a retry that panics releases its budget permit, and that the panic still reaches the caller.
+func TestRetryPolicyShouldReleaseBudgetPermitOnPanic(t *testing.T) {
+	b := budget.New()
+	rp := retrypolicy.NewBuilder[any]().WithBudget(b).Build()
+
+	attempts := 0
+	assert.PanicsWithValue(t, "test", func() {
+		_ = failsafe.With[any](rp).Run(func() error {
+			if attempts++; attempts == 2 {
+				panic("test")
+			}
+			return testutil.ErrConnecting
+		})
+	})
+
+	assert.Equal(t, 2, attempts)
+	assert.Equal(t, float64(0), b.Rate())
 }
