@@ -140,6 +140,27 @@ func TestBurstyShouldNotAccumulatePermitsAfterDeficit(t *testing.T) {
 	assert.Equal(t, 1000, acquire(s, 1))
 }
 
+// Asserts that a deficit is paid back over several periods, and that any permits beyond a single period are discarded.
+func TestBurstyShouldPayBackDeficitThenCap(t *testing.T) {
+	// Given 2 max permits per second and a deficit of 5
+	s, stopwatch := newBurstyLimiterStats(2, time.Second)
+	assert.Equal(t, 0, acquireNTimes(s, 1, 2))
+	assert.Equal(t, 3000, acquireNTimes(s, 1, 5))
+	assert.Equal(t, -5, s.availablePermits)
+
+	// When 2 periods elapse, the deficit is only partially paid back
+	stopwatch.CurrentTime = testutil.MillisToNanos(2000)
+	assert.Equal(t, 1000, acquire(s, 1))
+	assert.Equal(t, -2, s.availablePermits)
+	assert.Equal(t, 2, s.currentPeriod)
+
+	// When 3 more periods elapse, the remaining deficit is paid back and the surplus is discarded
+	stopwatch.CurrentTime = testutil.MillisToNanos(5000)
+	assert.Equal(t, 0, acquire(s, 1))
+	assert.Equal(t, 1, s.availablePermits)
+	assert.Equal(t, 5, s.currentPeriod)
+}
+
 func TestShouldAcquirePermitsEqually(t *testing.T) {
 	test := func(statsFn func() (stats, *testutil.TestStopwatch)) {
 		// Given
