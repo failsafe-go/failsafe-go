@@ -6,6 +6,7 @@
 - Fixed #144 - Canceling a merged context now stops its watcher goroutine. Previously, each request that merged a request context with an executor context left a goroutine running until one of those contexts ended. Thanks to @2748109647 for the report and fix in #145.
 - Fixed #146 - `failsafehttp` now closes request bodies that it buffers for retries, including when reading them fails.
 - Fixed #150 - `WithAny` and `ComposeAny` now pass the inner policy's execution to the user function, so cancellation from a `Timeout` reaches `exec.Canceled()`.
+- Fixed #148 - A `CircuitBreaker` now ignores results from executions that were admitted in an earlier state. Previously, a late result could release a half-open permit it never took, allowing extra trial executions, and count toward the half-open thresholds.
 
 ### Changes
 

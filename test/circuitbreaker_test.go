@@ -9,6 +9,7 @@ import (
 
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/circuitbreaker"
+	"github.com/failsafe-go/failsafe-go/hedgepolicy"
 	"github.com/failsafe-go/failsafe-go/internal/policytesting"
 	"github.com/failsafe-go/failsafe-go/internal/testutil"
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
@@ -279,4 +280,71 @@ func BenchmarkTimedCircuitBreakerConstruction(b *testing.B) {
 			WithFailureThresholdPeriod(10, time.Minute).
 			Build()
 	}
+}
+
+// Asserts that a result is only recorded in the state that admitted its execution. Otherwise, a late result counts
+// toward the half-open thresholds and releases a half-open permit, even though its execution wasn't a trial.
+func TestCircuitBreakerIgnoresResultFromEarlierState(t *testing.T) {
+	// Allows 2 half-open trials and needs both to succeed, so one success doesn't close the breaker and reset its stats
+	newBreaker := func() circuitbreaker.CircuitBreaker[any] {
+		return circuitbreaker.NewBuilder[any]().WithFailureThreshold(1).WithSuccessThreshold(2).Build()
+	}
+
+	t.Run("success admitted while closed", func(t *testing.T) {
+		cb := newBreaker()
+
+		err := failsafe.With[any](cb).Run(func() error {
+			cb.HalfOpen()
+			assert.True(t, cb.TryAcquirePermit()) // First trial
+			assert.True(t, cb.TryAcquirePermit()) // Second trial
+			return nil
+		})
+
+		assert.NoError(t, err)
+		assert.Zero(t, cb.Metrics().Successes())
+		assert.False(t, cb.TryAcquirePermit()) // No permit was released
+	})
+
+	t.Run("success admitted in an earlier half-open state", func(t *testing.T) {
+		cb := newBreaker()
+		cb.HalfOpen()
+
+		err := failsafe.With[any](cb).Run(func() error {
+			cb.Open()
+			cb.HalfOpen() // A new half-open state
+			return nil
+		})
+
+		assert.NoError(t, err)
+		assert.Zero(t, cb.Metrics().Successes())
+	})
+
+	t.Run("failure admitted while closed", func(t *testing.T) {
+		cb := newBreaker()
+
+		err := failsafe.With[any](cb).Run(func() error {
+			cb.HalfOpen()
+			return testutil.ErrInvalidArgument
+		})
+
+		assert.ErrorIs(t, err, testutil.ErrInvalidArgument)
+		assert.True(t, cb.IsHalfOpen())
+	})
+}
+
+// Asserts that concurrent hedged attempts don't share per-attempt state, such as the state that admitted an attempt.
+// Hedged attempts share one circuit breaker executor, so storing that state on it would be a data race. This only fails
+// when run with the race detector.
+func TestCircuitBreakerHedgedAttemptsDoNotShareState(t *testing.T) {
+	cb := circuitbreaker.NewWithDefaults[any]()
+	hedge := hedgepolicy.NewWithDelay[any](time.Millisecond)
+
+	for range 10 {
+		_, err := failsafe.With[any](hedge, cb).Get(func() (any, error) {
+			time.Sleep(5 * time.Millisecond)
+			return nil, nil
+		})
+		assert.NoError(t, err)
+	}
+	assert.True(t, cb.IsClosed())
 }
