@@ -106,13 +106,13 @@ type MockTransportResponse struct {
 type MockTransport struct {
 	Responses []MockTransportResponse
 	mu        sync.Mutex
-	bodies    []*closeTracker
+	bodies    []*CloseTracker
 }
 
 func (m *MockTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	m.mu.Lock()
 	idx := len(m.bodies)
-	body := &closeTracker{Reader: strings.NewReader(strconv.Itoa(idx))}
+	body := &CloseTracker{Reader: strings.NewReader(strconv.Itoa(idx))}
 	m.bodies = append(m.bodies, body)
 	m.mu.Unlock()
 	time.Sleep(m.Responses[idx].Delay)
@@ -128,7 +128,7 @@ func (m *MockTransport) AssertClosed(t *testing.T, expected ...bool) {
 			return false
 		}
 		for i, body := range m.bodies {
-			if body.closed.Load() != expected[i] {
+			if body.Closed() != expected[i] {
 				return false
 			}
 		}
@@ -136,14 +136,24 @@ func (m *MockTransport) AssertClosed(t *testing.T, expected ...bool) {
 	}, time.Second, 10*time.Millisecond)
 }
 
-type closeTracker struct {
+// CloseTracker is a body that counts how many times it was closed, and optionally returns an error when closed.
+type CloseTracker struct {
 	io.Reader
-	closed atomic.Bool
+	CloseError error
+	closeCalls atomic.Int32
 }
 
-func (c *closeTracker) Close() error {
-	c.closed.Store(true)
-	return nil
+func (c *CloseTracker) Close() error {
+	c.closeCalls.Add(1)
+	return c.CloseError
+}
+
+func (c *CloseTracker) CloseCalls() int {
+	return int(c.closeCalls.Load())
+}
+
+func (c *CloseTracker) Closed() bool {
+	return c.CloseCalls() > 0
 }
 
 // HasStatus returns a predicate that matches responses with the status code.
