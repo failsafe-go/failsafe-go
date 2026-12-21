@@ -1,7 +1,6 @@
 package testutil
 
 import (
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -23,25 +22,43 @@ func MockResponse(statusCode int, body string) *httptest.Server {
 func MockHandler(statusCode int, body string) http.HandlerFunc {
 	return func(w http.ResponseWriter, request *http.Request) {
 		w.WriteHeader(statusCode)
-		fmt.Fprintf(w, body)
+		io.WriteString(w, body)
 	}
 }
 
-func MockFlakyServer(failTimes int, responseCode int, retryAfterDelay time.Duration, finalResponse string) (server *httptest.Server, resetFailures func()) {
-	failures := atomic.Int32{}
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-			if failures.Add(1) <= int32(failTimes) {
-				if retryAfterDelay > 0 {
-					w.Header().Add("Retry-After", strconv.Itoa(int(retryAfterDelay.Seconds())))
-				}
-				fmt.Println("Replying with", responseCode)
-				w.WriteHeader(responseCode)
-			} else {
-				fmt.Fprintf(w, finalResponse)
+// FlakyServer responds to its first failTimes requests with a failure status, then with 200, each with the same body.
+// It also counts the connections it accepts.
+type FlakyServer struct {
+	*httptest.Server
+	Conns    atomic.Int32
+	Requests atomic.Int32
+}
+
+// NewFlakyServer returns a started FlakyServer that is closed when the test completes.
+func NewFlakyServer(t *testing.T, failTimes int, failStatus int, retryAfterDelay time.Duration, body string) *FlakyServer {
+	s := &FlakyServer{}
+	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.Requests.Add(1) <= int32(failTimes) {
+			if retryAfterDelay > 0 {
+				w.Header().Add("Retry-After", strconv.Itoa(int(retryAfterDelay.Seconds())))
 			}
-		})), func() {
-			failures.Swap(0)
+			w.WriteHeader(failStatus)
 		}
+		_, _ = io.WriteString(w, body)
+	}))
+	s.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			s.Conns.Add(1)
+		}
+	}
+	s.Start()
+	t.Cleanup(s.Close)
+	return s
+}
+
+// Reset makes the server fail its next failTimes requests again.
+func (s *FlakyServer) Reset() {
+	s.Requests.Store(0)
 }
 
 func MockDelayedResponse(statusCode int, body string, delay time.Duration) *httptest.Server {
@@ -54,7 +71,7 @@ func MockDelayedHandler(statusCode int, body string, delay time.Duration) http.H
 		select {
 		case <-timer.C:
 			w.WriteHeader(statusCode)
-			fmt.Fprintf(w, body)
+			io.WriteString(w, body)
 		case <-request.Context().Done():
 			timer.Stop()
 		}
@@ -68,31 +85,11 @@ func MockDelayedResponseWithEarlyFlush(statusCode int, body string, delay time.D
 		timer := time.NewTimer(delay)
 		select {
 		case <-timer.C:
-			fmt.Fprintf(w, body)
+			io.WriteString(w, body)
 		case <-request.Context().Done():
 			timer.Stop()
 		}
 	}))
-}
-
-// MockConnCountingServer returns a server that responds with a 503 to the first failures requests, then a 200, each
-// with a "foo" body, along with a count of the connections it accepted.
-func MockConnCountingServer(t *testing.T, failures int32) (*httptest.Server, *atomic.Int32) {
-	var requests, conns atomic.Int32
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if requests.Add(1) <= failures {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}
-		_, _ = w.Write([]byte("foo"))
-	}))
-	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
-		if state == http.StateNew {
-			conns.Add(1)
-		}
-	}
-	server.Start()
-	t.Cleanup(server.Close)
-	return server, &conns
 }
 
 // MockTransportResponse is a response returned by a MockTransport, after the delay.

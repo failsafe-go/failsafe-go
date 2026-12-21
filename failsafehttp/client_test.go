@@ -64,12 +64,12 @@ func TestClientRetryPolicyWith429(t *testing.T) {
 
 func TestClientRetryPolicyWith429ThenSuccess(t *testing.T) {
 	// Given
-	server, setup := testutil.MockFlakyServer(2, 429, 0, "foo")
+	server := testutil.NewFlakyServer(t, 2, 429, 0, "foo")
 	rp := NewRetryPolicyBuilder().Build()
 
 	// When / Then
-	test(t, server).
-		Before(setup).
+	test(t, server.Server).
+		Before(server.Reset).
 		With(rp).
 		AssertSuccess(3, 3, 200, "foo")
 }
@@ -77,7 +77,7 @@ func TestClientRetryPolicyWith429ThenSuccess(t *testing.T) {
 // Asserts that responses discarded by retries are drained and closed, so their connection is reused.
 func TestClientRetryPolicyReusesConnections(t *testing.T) {
 	// Given
-	server, conns := testutil.MockConnCountingServer(t, 2)
+	server := testutil.NewFlakyServer(t, 2, 503, 0, "foo")
 	rp := NewRetryPolicyBuilder().WithDelay(0).Build()
 
 	// When
@@ -85,13 +85,13 @@ func TestClientRetryPolicyReusesConnections(t *testing.T) {
 
 	// Then
 	testutil.AssertResponse(t, resp, err, 200, "foo")
-	assert.Equal(t, int32(1), conns.Load())
+	assert.Equal(t, int32(1), server.Conns.Load())
 }
 
 // Asserts that the last response is drained and closed when retries are exceeded, since it's not returned.
 func TestClientRetryPolicyReleasesLastResponseWhenExceeded(t *testing.T) {
 	// Given
-	server, conns := testutil.MockConnCountingServer(t, 4)
+	server := testutil.NewFlakyServer(t, 4, 503, 0, "foo")
 	rt := NewRoundTripper(server.Client().Transport, NewRetryPolicyBuilder().WithMaxRetries(1).WithDelay(0).Build())
 
 	// When
@@ -102,13 +102,13 @@ func TestClientRetryPolicyReleasesLastResponseWhenExceeded(t *testing.T) {
 	}
 
 	// Then
-	assert.Equal(t, int32(1), conns.Load())
+	assert.Equal(t, int32(1), server.Conns.Load())
 }
 
 // Asserts that the last response is returned with its body intact when retries are exceeded with ReturnLastFailure.
 func TestClientRetryPolicyReturnLastFailureKeepsBody(t *testing.T) {
 	// Given
-	server, _ := testutil.MockConnCountingServer(t, 2)
+	server := testutil.NewFlakyServer(t, 2, 503, 0, "foo")
 	rp := NewRetryPolicyBuilder().WithMaxRetries(1).WithDelay(0).ReturnLastFailure().Build()
 
 	// When
@@ -510,12 +510,11 @@ func TestBodyReaderClosesBody(t *testing.T) {
 
 // Asserts that the original request body is closed once per execution, not once per attempt.
 func TestRequestBodyClosedAfterRetries(t *testing.T) {
-	server, resetFailures := testutil.MockFlakyServer(2, 503, 0, "ok")
-	defer server.Close()
+	server := testutil.NewFlakyServer(t, 2, 503, 0, "ok")
 	executor := failsafe.With(NewRetryPolicyBuilder().Build())
 
 	t.Run("request", func(t *testing.T) {
-		resetFailures()
+		server.Reset()
 		body := &testutil.CloseTracker{Reader: strings.NewReader("data")}
 		request, _ := http.NewRequest(http.MethodPost, server.URL, body)
 
@@ -527,7 +526,7 @@ func TestRequestBodyClosedAfterRetries(t *testing.T) {
 	})
 
 	t.Run("round tripper", func(t *testing.T) {
-		resetFailures()
+		server.Reset()
 		body := &testutil.CloseTracker{Reader: strings.NewReader("data")}
 		request, _ := http.NewRequest(http.MethodPost, server.URL, body)
 		client := &http.Client{Transport: NewRoundTripperWithExecutor(nil, executor)}
