@@ -113,6 +113,36 @@ func TestPriorityLimiter_AcquirePermitWithMaxWaitAndRecord(t *testing.T) {
 	assert.Equal(t, 0, limiter.Inflight())
 }
 
+// Asserts that levels are recorded while the limiter is full, whether or not the request is admitted, so the
+// Prioritizer's threshold reflects offered traffic rather than just what survived.
+func TestPriorityLimiter_RecordsRejectedLevels(t *testing.T) {
+	// Given a full limiter that rejects levels below the midpoint of the Medium range
+	p := NewPrioritizer().(*internal.BasePrioritizer[*queueStats])
+	limiter := NewBuilder[any]().WithLimits(1, 1, 1).BuildPrioritized(p)
+	shouldAcquireWithPriority(t, limiter, priority.High) // fill the limiter
+	minLevel, maxLevel := priority.Medium.MinLevel(), priority.Medium.MaxLevel()
+	span := maxLevel - minLevel
+	midpoint := minLevel + span/2
+	p.RejectionThresh.Store(int32(midpoint))
+
+	// When levels are offered evenly across the range. Admitted requests use a canceled context so they don't block.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := range 2000 {
+		level := minLevel + i%(span+1)
+		permit, err := limiter.AcquirePermitWithLevel(canceledCtx, level)
+		assert.Nil(t, permit)
+		if level < midpoint {
+			assert.ErrorIs(t, err, ErrExceeded)
+		} else {
+			assert.ErrorIs(t, err, context.Canceled)
+		}
+	}
+
+	// Then the recorded median should match the offered median, not the higher median of admitted levels
+	assert.InDelta(t, midpoint, p.LevelTracker.GetLevel(0.5), float64(span)/10)
+}
+
 func shouldAcquireWithPriority[R any](t *testing.T, limiter PriorityLimiter[R], priority priority.Priority) Permit {
 	permit, err := limiter.AcquirePermitWithPriority(context.Background(), priority)
 	require.NotNil(t, permit)

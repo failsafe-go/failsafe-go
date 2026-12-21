@@ -59,8 +59,9 @@ type Builder[R any] interface {
 
 	// WithFailureRateThreshold configures the failure rate threshold and thresholding period for the throttler. The
 	// throttler will increase rejection probability when the failure rate exceeds this threshold over the specified time
-	// period. The number of executions must also exceed the executionThreshold within the thresholdingPeriod
-	// before any executions will be rejected.
+	// period. Executions rejected by the throttler count as executions, and as failures, so rejections keep rising until
+	// the load reaching the backend fits the threshold, as described in the SRE book. The number of executions must also
+	// exceed the executionThreshold within the thresholdingPeriod before any executions will be rejected.
 	// Panics if failureRateThreshold < 0 or > 1.
 	WithFailureRateThreshold(failureRateThreshold float64, executionThreshold uint, thresholdingPeriod time.Duration) Builder[R]
 
