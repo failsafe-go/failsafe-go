@@ -28,7 +28,7 @@ jobs:
       matrix:
         # The minimum supported version from go.mod, plus the two supported Go releases
         go-version: [1.22.x, oldstable, stable]
-        platform: [ubuntu-latest, macos-14]
+        platform: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout
