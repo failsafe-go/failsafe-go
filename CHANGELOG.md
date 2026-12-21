@@ -5,6 +5,7 @@
 - Fixed #147 - `failsafehttp` should close response bodies that policies discard. Responses that a `RetryPolicy` retries, that a `HedgePolicy` or `Timeout` doesn't return, or that a `Fallback` replaces, previously leaked their connections. Discarded bodies are now drained, up to 4KB, and closed, so their connections can be reused. Retried bodies are released before the retry delay.
 - Fixed #144 - Canceling a merged context now stops its watcher goroutine. Previously, each request that merged a request context with an executor context left a goroutine running until one of those contexts ended. Thanks to @2748109647 for the report and fix in #145.
 - Fixed #146 - `failsafehttp` now closes request bodies that it buffers for retries, including when reading them fails.
+- Fixed #150 - `WithAny` and `ComposeAny` now pass the inner policy's execution to the user function, so cancellation from a `Timeout` reaches `exec.Canceled()`.
 
 ### Changes
 
