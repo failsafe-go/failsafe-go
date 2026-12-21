@@ -3,6 +3,7 @@
 ### Bug Fixes
 
 - Fixed #147 - `failsafehttp` should close response bodies that policies discard. Responses that a `RetryPolicy` retries, that a `HedgePolicy` or `Timeout` doesn't return, or that a `Fallback` replaces, previously leaked their connections. Discarded bodies are now drained, up to 4KB, and closed, so their connections can be reused. Retried bodies are released before the retry delay.
+- Fixed #144 - Canceling a merged context now stops its watcher goroutine. Previously, each request that merged a request context with an executor context left a goroutine running until one of those contexts ended. Thanks to @2748109647 for the report and fix in #145.
 
 ### Changes
 
@@ -19,10 +20,6 @@
 ### Changes
 
 - Upgraded Go dependency to 1.22.
-
-### Bug Fixes
-
-- Fixed #144 - Stop merged-context cancellation watchers when the merged context is explicitly canceled.
 
 ## 0.9.7
 
