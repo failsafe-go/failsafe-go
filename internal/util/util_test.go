@@ -1,10 +1,13 @@
 package util
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
 	"os"
+	"runtime/pprof"
+	"strings"
 	"testing"
 	"time"
 
@@ -189,6 +192,26 @@ func TestMergeContexts(t *testing.T) {
 		assert.True(t, ok)
 		assert.Equal(t, earlier, deadline)
 	})
+
+	t.Run("stops watcher goroutine when canceled", func(t *testing.T) {
+		ctx1, cancel1 := context.WithCancel(context.Background())
+		defer cancel1()
+		ctx2, cancel2 := context.WithCancel(context.Background())
+		defer cancel2()
+
+		before := countMergeWatchers()
+		_, cancel := MergeContexts(ctx1, ctx2)
+		cancel(nil)
+
+		assert.Eventually(t, func() bool { return countMergeWatchers() <= before }, time.Second, time.Millisecond)
+	})
+}
+
+// countMergeWatchers returns the number of goroutines started by MergeContexts.
+func countMergeWatchers() int {
+	var stacks bytes.Buffer
+	_ = pprof.Lookup("goroutine").WriteTo(&stacks, 2)
+	return strings.Count(stacks.String(), "util.MergeContexts.func1(")
 }
 
 func TestAppliesToAny(t *testing.T) {
