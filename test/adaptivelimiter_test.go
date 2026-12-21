@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/adaptivelimiter"
 	"github.com/failsafe-go/failsafe-go/internal/policytesting"
 	"github.com/failsafe-go/failsafe-go/internal/testutil"
@@ -373,4 +374,18 @@ func waitForLimiterToEmpty(t *testing.T, metrics adaptivelimiter.Metrics) {
 	assert.Eventually(t, func() bool {
 		return metrics.Inflight() == 0
 	}, 300*time.Millisecond, 10*time.Millisecond)
+}
+
+// Asserts that an execution that panics releases its permit, and that the panic still reaches the caller.
+func TestAdaptiveLimiterShouldReleasePermitOnPanic(t *testing.T) {
+	limiter := adaptivelimiter.NewBuilder[any]().WithLimits(1, 1, 1).Build()
+	executor := failsafe.With[any](limiter)
+
+	assert.PanicsWithValue(t, "test", func() {
+		_ = executor.Run(func() error { panic("test") })
+	})
+
+	assert.Equal(t, 0, limiter.Inflight())
+	assert.NoError(t, executor.Run(func() error { return nil }))
+	assert.Equal(t, 0, limiter.Inflight())
 }

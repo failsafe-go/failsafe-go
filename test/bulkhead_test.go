@@ -136,3 +136,18 @@ func BenchmarkBulkheadExecution(b *testing.B) {
 		})
 	}
 }
+
+// Asserts that an execution that panics releases its permit, and that the panic still reaches the caller.
+func TestBulkheadShouldReleasePermitOnPanic(t *testing.T) {
+	bh := bulkhead.New[any](1)
+	executor := failsafe.With[any](bh)
+
+	assert.PanicsWithValue(t, "test", func() {
+		_ = executor.Run(func() error { panic("test") })
+	})
+
+	// The only permit is available again, and is released once per execution
+	assert.NoError(t, executor.Run(func() error { return nil }))
+	assert.True(t, bh.TryAcquirePermit())
+	assert.False(t, bh.TryAcquirePermit())
+}
