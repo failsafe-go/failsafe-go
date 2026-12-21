@@ -40,7 +40,7 @@ func TestTimeout_Nested(t *testing.T) {
 		outerTimeoutStats := &policytesting.Stats{}
 		innerTimeout := policytesting.WithTimeoutStatsAndLogs(timeout.NewBuilder[any](100*time.Millisecond), innerTimeoutStats).Build()
 		retryPolicy := policytesting.WithRetryStatsAndLogs(retrypolicy.NewBuilder[any]().WithMaxRetries(10), retryStats).Build()
-		outerTimeout := policytesting.WithTimeoutStatsAndLogs(timeout.NewBuilder[any](500*time.Millisecond), outerTimeoutStats).Build()
+		outerTimeout := policytesting.WithTimeoutStatsAndLogs(timeout.NewBuilder[any](450*time.Millisecond), outerTimeoutStats).Build()
 
 		testutil.Test[any](t).
 			With(outerTimeout, retryPolicy, innerTimeout).

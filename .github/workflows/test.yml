@@ -29,6 +29,10 @@ jobs:
         # The minimum supported version from go.mod, plus the two supported Go releases
         go-version: [1.22.x, oldstable, stable]
         platform: [ubuntu-latest, macos-latest]
+        exclude:
+          # Go 1.22 binaries lack the LC_UUID load command that recent macOS versions require
+          - go-version: 1.22.x
+            platform: macos-latest
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout
