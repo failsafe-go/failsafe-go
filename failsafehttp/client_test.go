@@ -73,6 +73,115 @@ func TestClientRetryPolicyWith429ThenSuccess(t *testing.T) {
 		AssertSuccess(3, 3, 200, "foo")
 }
 
+// Asserts that responses discarded by retries are drained and closed, so their connection is reused.
+func TestClientRetryPolicyReusesConnections(t *testing.T) {
+	// Given
+	server, conns := testutil.MockConnCountingServer(t, 2)
+	rp := NewRetryPolicyBuilder().WithDelay(0).Build()
+
+	// When
+	resp, err := NewRoundTripper(server.Client().Transport, rp).RoundTrip(testutil.GetRequest(t, server.URL))
+
+	// Then
+	testutil.AssertResponse(t, resp, err, 200, "foo")
+	assert.Equal(t, int32(1), conns.Load())
+}
+
+// Asserts that the last response is drained and closed when retries are exceeded, since it's not returned.
+func TestClientRetryPolicyReleasesLastResponseWhenExceeded(t *testing.T) {
+	// Given
+	server, conns := testutil.MockConnCountingServer(t, 4)
+	rt := NewRoundTripper(server.Client().Transport, NewRetryPolicyBuilder().WithMaxRetries(1).WithDelay(0).Build())
+
+	// When
+	for range 2 {
+		resp, err := rt.RoundTrip(testutil.GetRequest(t, server.URL))
+		assert.Nil(t, resp)
+		assert.ErrorIs(t, err, retrypolicy.ErrExceeded)
+	}
+
+	// Then
+	assert.Equal(t, int32(1), conns.Load())
+}
+
+// Asserts that the last response is returned with its body intact when retries are exceeded with ReturnLastFailure.
+func TestClientRetryPolicyReturnLastFailureKeepsBody(t *testing.T) {
+	// Given
+	server, _ := testutil.MockConnCountingServer(t, 2)
+	rp := NewRetryPolicyBuilder().WithMaxRetries(1).WithDelay(0).ReturnLastFailure().Build()
+
+	// When
+	resp, err := NewRoundTripper(server.Client().Transport, rp).RoundTrip(testutil.GetRequest(t, server.URL))
+
+	// Then
+	testutil.AssertResponse(t, resp, err, 503, "foo")
+}
+
+// Asserts that hedge results which aren't returned are closed: superseded results right away, and results from canceled
+// executions once they complete.
+func TestClientHedgePolicyClosesLoserBodies(t *testing.T) {
+	testutil.SyncTest(t, func(t *testing.T) {
+		// Given
+		transport := &testutil.MockTransport{Responses: []testutil.MockTransportResponse{
+			{Status: 200, Delay: 200 * time.Millisecond}, // canceled when the winner returns
+			{Status: 503}, // superseded
+			{Status: 200, Delay: 20 * time.Millisecond}, // winner
+		}}
+		hp := hedgepolicy.NewBuilderWithDelay[*http.Response](10 * time.Millisecond).
+			WithMaxHedges(2).
+			CancelIf(func(r *http.Response, _ error) bool { return r != nil && r.StatusCode == 200 }).
+			Build()
+
+		// When
+		resp, err := NewRoundTripper(transport, hp).RoundTrip(testutil.GetRequest(t, "http://example.com"))
+
+		// Then
+		transport.AssertClosed(t, true, true, false)
+		testutil.AssertResponse(t, resp, err, 200, "2")
+	})
+}
+
+// Asserts that a hedge loser's retry does not close the winner's body, since the loser's cancel result is the winner's.
+func TestClientHedgePolicyWithRetryPolicyKeepsWinnerBody(t *testing.T) {
+	testutil.SyncTest(t, func(t *testing.T) {
+		// Given
+		transport := &testutil.MockTransport{Responses: []testutil.MockTransportResponse{
+			{Status: 200, Delay: 100 * time.Millisecond}, // loser
+			{Status: 200}, // winner
+		}}
+		hp := hedgepolicy.NewBuilderWithDelay[*http.Response](10 * time.Millisecond).Build()
+		rp := NewRetryPolicyBuilder().WithDelay(0).Build()
+
+		// When
+		resp, err := NewRoundTripper(transport, hp, rp).RoundTrip(testutil.GetRequest(t, "http://example.com"))
+
+		// Then
+		transport.AssertClosed(t, true, false)
+		testutil.AssertResponse(t, resp, err, 200, "1")
+	})
+}
+
+// Asserts that results discarded by a retry, and by a hedge inside it, are all closed.
+func TestClientRetryPolicyWithHedgePolicyClosesBodies(t *testing.T) {
+	testutil.SyncTest(t, func(t *testing.T) {
+		// Given
+		transport := &testutil.MockTransport{Responses: []testutil.MockTransportResponse{
+			{Status: 503, Delay: 100 * time.Millisecond}, // hedge loser
+			{Status: 503}, // hedge winner, retried
+			{Status: 200}, // returned
+		}}
+		rp := NewRetryPolicyBuilder().WithDelay(0).Build()
+		hp := hedgepolicy.NewBuilderWithDelay[*http.Response](10 * time.Millisecond).Build()
+
+		// When
+		resp, err := NewRoundTripper(transport, rp, hp).RoundTrip(testutil.GetRequest(t, "http://example.com"))
+
+		// Then
+		transport.AssertClosed(t, true, true, false)
+		testutil.AssertResponse(t, resp, err, 200, "2")
+	})
+}
+
 func TestClientRetryPolicyWithRedirects(t *testing.T) {
 	// Given
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

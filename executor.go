@@ -240,7 +240,14 @@ func (e *executor[R]) execute(fn func(exec Execution[R]) (R, error), outerExec *
 		}
 		result, err := fn(execForUser)
 		execInternal.record()
+
+		var discard func()
+		if userExec, ok := execForUser.(*execution[R]); ok {
+			discard = userExec.discardFn
+		}
+
 		return &common.PolicyResult[R]{
+			DiscardFn:  discard,
 			Result:     result,
 			Error:      err,
 			Done:       true,

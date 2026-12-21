@@ -1,3 +1,14 @@
+## 0.9.9
+
+### Bug Fixes
+
+- Fixed #147 - `failsafehttp` should close response bodies that policies discard. Responses that a `RetryPolicy` retries, or that a `HedgePolicy` doesn't return, previously leaked their connections. Discarded bodies are now drained, up to 4KB, and closed, so their connections can be reused. Retried bodies are released before the retry delay.
+
+### Changes
+
+- When retries are exceeded, the response in `retrypolicy.ExceededError.LastResult` now has a closed body. Use `ReturnLastFailure` to receive the last response with its body intact.
+- `OnRetry` listeners now receive a response whose body has already been closed. `OnRetryScheduled` and `OnRetriesExceeded` listeners may still read the body.
+
 ## 0.9.8
 
 ### Improvements

@@ -159,20 +159,23 @@ func doRequest(request *http.Request, executor failsafe.Executor[*http.Response]
 			return
 		}
 
-		// Wrap the response body to cancel both contexts when the body is closed
-		var cancelFn func()
-		if execInternal, ok := exec.(policy.ExecutionInternal[*http.Response]); ok {
-			cancelFn = execInternal.DeferCancel()
-		}
-		r.Body = &bodyWithCancel{
+		// Wrap the response body to cancel both contexts when the body is closed, and to release it if it's discarded
+		body := &bodyWithCancel{
 			ReadCloser:  r.Body,
 			cancelOuter: cancelOuter,
 			cancelInner: cancelInner,
-			cancelFn:    cancelFn,
 		}
+		if execInternal, ok := exec.(policy.ExecutionInternal[*http.Response]); ok {
+			body.cancelFn = execInternal.DeferCancel()
+			execInternal.SetDiscardFn(body.discard)
+		}
+		r.Body = body
 		return
 	})
 }
+
+// maxDrainBytes is the most that discard reads from a body, which matches go-retryablehttp.
+const maxDrainBytes = 4096
 
 // bodyWithCancel wraps a response body and calls the cancel functions when the body is closed.
 type bodyWithCancel struct {
@@ -191,6 +194,15 @@ func (b *bodyWithCancel) Close() error {
 		}
 	}()
 	return b.ReadCloser.Close()
+}
+
+// discard releases a response that a policy is not returning to the caller, such as one that will be retried. It reads a
+// limited amount of the body so that the connection can be reused, then closes it. Unlike Close, it leaves the outer
+// context and cancelFn alone, since the execution is still in progress.
+func (b *bodyWithCancel) discard() {
+	_, _ = io.Copy(io.Discard, io.LimitReader(b.ReadCloser, maxDrainBytes))
+	_ = b.ReadCloser.Close()
+	b.cancelInner(nil)
 }
 
 // bodyReader returns a function that can repeatedly read the untypedBody of an http.Request.
