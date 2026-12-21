@@ -31,8 +31,8 @@ fi
 
 # Tag release
 version="v$1"
-git tag $version
-git push origin $version
+git tag -m "$version" $version || { echo "Error: Failed to create tag $version."; exit 1; }
+git push origin $version || { echo "Error: Failed to push tag $version."; exit 1; }
 
 # Fetch new pkg
 GOPROXY=proxy.golang.org go list -m github.com/failsafe-go/failsafe-go@$version
