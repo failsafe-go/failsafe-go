@@ -52,7 +52,7 @@ func (e *executor[R]) Apply(innerFn func(failsafe.Execution[R]) *common.PolicyRe
 
 			// Check for cancellation during execution
 			if canceled, cancelResult := execInternal.IsCanceledWithResult(); canceled {
-				internal.Discard(result)
+				discardAsync(result)
 				return cancelResult
 			}
 			if e.retriesExceeded {
@@ -66,7 +66,7 @@ func (e *executor[R]) Apply(innerFn func(failsafe.Execution[R]) *common.PolicyRe
 
 			// Record result and check for cancellation during PostExecute
 			if cancelResult := execInternal.RecordResult(result); cancelResult != nil {
-				internal.Discard(result)
+				discardAsync(result)
 				return cancelResult
 			}
 
@@ -79,7 +79,7 @@ func (e *executor[R]) Apply(innerFn func(failsafe.Execution[R]) *common.PolicyRe
 			}
 
 			// Discard the result, since it will be retried
-			internal.Discard(result)
+			discardAsync(result)
 
 			// Delay
 			timer := time.NewTimer(delay)
@@ -131,7 +131,7 @@ func (e *executor[R]) OnFailure(exec policy.ExecutionInternal[R], result *common
 		}
 		if !e.returnLastFailure {
 			// The result won't be returned, so release its resources
-			internal.Discard(result)
+			discardAsync(result)
 			return internal.FailureResult[R](ExceededError{
 				LastResult: result.Result,
 				LastError:  result.Error,
@@ -178,4 +178,13 @@ func (e *executor[R]) adjustForMaxDuration(delay time.Duration, elapsed time.Dur
 		delay = min(delay, e.maxDuration-elapsed)
 	}
 	return max(0, delay)
+}
+
+// discardAsync releases the resources of a result that won't be returned, without waiting for them. Discarding can
+// block, such as when draining an HTTP response body that a server stalls mid-response, so it must not delay the
+// next attempt or the return of a result, as with HedgePolicy's discardRemaining.
+func discardAsync[R any](result *common.PolicyResult[R]) {
+	if result != nil && result.DiscardFn != nil {
+		go internal.Discard(result)
+	}
 }

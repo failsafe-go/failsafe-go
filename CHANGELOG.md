@@ -10,13 +10,14 @@
 - Fixed #155 - A bursty `RateLimiter` no longer accumulates more than one period's permits after a deficit. Thanks to @RajivRanganath for the fix.
 - Fixed #149 - An `AdaptiveThrottler` now counts the executions it rejects, so it no longer admits more than `1 / (1 - failureRateThreshold)` executions per accepted one. A `PriorityThrottler` also now records the levels of rejected executions. Thanks to @nicdumz for the report and fix.
 - A prioritized `AdaptiveLimiter` now records the levels of rejected executions while it's full, not just admitted ones, so its `Prioritizer`'s rejection threshold reflects the traffic offered rather than only what was admitted. This is the same issue that #149 fixed for `PriorityThrottler`.
+- Fixed #157 - A `RetryPolicy` no longer blocks the next attempt on draining a discarded response body. Discarded results are now released asynchronously, as with `HedgePolicy`, so a server that stalls mid-body cannot stall the retry loop. Thanks to @nicdumz for the report.
 - Fixed #153 - Executions that panic now release their `Bulkhead`, `AdaptiveLimiter`, `CircuitBreaker`, and retry budget permits, and stop their `Timeout` timer. Thanks to @susheelg1197 for the fix for `Bulkhead` and `AdaptiveLimiter`.
 
 ### Changes
 
 - An `AdaptiveThrottler` now rejects more aggressively under sustained overload, since rejected executions count toward its failure rate. See #149.
-- When retries are exceeded, the response in `retrypolicy.ExceededError.LastResult` now has a closed body. Use `ReturnLastFailure` to receive the last response with its body intact.
-- `OnRetry` listeners now receive a response whose body has already been closed. `OnRetryScheduled` and `OnRetriesExceeded` listeners may still read the body.
+- When retries are exceeded, the response in `retrypolicy.ExceededError.LastResult` now has its body closed asynchronously and must not be read. Use `ReturnLastFailure` to receive the last response with its body intact.
+- `OnRetry` listeners now receive a response whose body is being closed asynchronously and must not be read. `OnRetryScheduled` and `OnRetriesExceeded` listeners may still read the body.
 
 ## 0.9.8
 
