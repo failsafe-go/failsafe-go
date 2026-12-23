@@ -1,3 +1,9 @@
+## Unreleased
+
+### Bug Fixes
+
+- Fixed #157 - Discarding a response no longer blocks the policy. Previously, a server that stalled mid-body could block a `RetryPolicy` before its retry. `failsafehttp` now drains discarded bodies in the background, for up to 1 second. Thanks to @nicdumz for the report.
+
 ## 0.9.9
 
 ### Bug Fixes
