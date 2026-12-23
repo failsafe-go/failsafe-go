@@ -28,7 +28,8 @@ type ExecutionInternal[R any] interface {
 	IsCanceledWithResult() (bool, *common.PolicyResult[R])
 
 	// SetDiscardFunc sets a func that releases resources held by the result of the current attempt, such as an HTTP
-	// response body.
+	// response body. The func must not block, since policies call it inline, such as before a retry delay. Any slow work,
+	// such as draining a response body, should be done in the background.
 	SetDiscardFunc(fn func())
 
 	// CopyWithResult returns a copy of the failsafe.Execution with the result. If the result is nil, this will preserve a
