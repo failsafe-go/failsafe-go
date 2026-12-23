@@ -6,8 +6,8 @@ import (
 
 // Discard releases any resources held by a result that won't be returned, such as an HTTP response body.
 func Discard[R any](result *common.PolicyResult[R]) {
-	if result != nil && result.DiscardFn != nil {
-		result.DiscardFn()
+	if result != nil && result.DiscardFunc != nil {
+		result.DiscardFunc()
 	}
 }
 

@@ -45,20 +45,20 @@ func (e *executor[R]) Apply(innerFn func(failsafe.Execution[R]) *common.PolicyRe
 
 			// Keep the original result's resources if the fallback returned it, else discard them
 			var discardFn func()
-			if result.DiscardFn != nil && util.IsSame(fallbackResult, result.Result) {
-				discardFn = result.DiscardFn
+			if result.DiscardFunc != nil && util.IsSame(fallbackResult, result.Result) {
+				discardFn = result.DiscardFunc
 			} else {
 				internal.Discard(result)
 			}
 
 			success := !e.IsFailure(fallbackResult, fallbackError)
 			result = &common.PolicyResult[R]{
-				Result:     fallbackResult,
-				Error:      fallbackError,
-				Done:       true,
-				Success:    success,
-				SuccessAll: success,
-				DiscardFn:  discardFn,
+				Result:      fallbackResult,
+				Error:       fallbackError,
+				Done:        true,
+				Success:     success,
+				SuccessAll:  success,
+				DiscardFunc: discardFn,
 			}
 		}
 		return result

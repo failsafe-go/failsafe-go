@@ -167,7 +167,7 @@ func doRequest(request *http.Request, executor failsafe.Executor[*http.Response]
 		}
 		if execInternal, ok := exec.(policy.ExecutionInternal[*http.Response]); ok {
 			body.cancelFn = execInternal.DeferCancel()
-			execInternal.SetDiscardFn(body.discard)
+			execInternal.SetDiscardFunc(body.discard)
 		}
 		r.Body = body
 		return

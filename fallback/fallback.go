@@ -73,7 +73,7 @@ func NewBuilderWithError[R any](err error) Builder[R] {
 	})
 }
 
-// NewBuilderWithFunc returns a Builder for execution result type R which builds Fallbacks that use the fallbackFn to
+// NewBuilderWithFunc returns a Builder for execution result type R which builds Fallbacks that use the fallbackFunc to
 // handle failed executions.
 func NewBuilderWithFunc[R any](fallbackFunc func(exec failsafe.Execution[R]) (R, error)) Builder[R] {
 	return &config[R]{

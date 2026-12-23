@@ -247,12 +247,12 @@ func (e *executor[R]) execute(fn func(exec Execution[R]) (R, error), outerExec *
 		}
 
 		return &common.PolicyResult[R]{
-			DiscardFn:  discard,
-			Result:     result,
-			Error:      err,
-			Done:       true,
-			Success:    true,
-			SuccessAll: true,
+			DiscardFunc: discard,
+			Result:      result,
+			Error:       err,
+			Done:        true,
+			Success:     true,
+			SuccessAll:  true,
 		}
 	}
 

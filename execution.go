@@ -208,7 +208,7 @@ func (e *execution[R]) Cancel(result *common.PolicyResult[R]) {
 	if result != nil {
 		// The result belongs to whoever canceled the execution, so the execution must not discard it
 		canceled := *result
-		canceled.DiscardFn = nil
+		canceled.DiscardFunc = nil
 		*e.canceledResult = &canceled
 		e.lastResult = result.Result
 		e.lastError = result.Error
@@ -248,7 +248,7 @@ func (e *execution[R]) isCanceledWithResult() (bool, *common.PolicyResult[R]) {
 	return false, nil
 }
 
-func (e *execution[R]) SetDiscardFn(fn func()) {
+func (e *execution[R]) SetDiscardFunc(fn func()) {
 	e.discardFn = fn
 }
 
@@ -358,12 +358,12 @@ func resultToAny[R any](result *common.PolicyResult[R]) *common.PolicyResult[any
 		return nil
 	}
 	return &common.PolicyResult[any]{
-		Result:     result.Result,
-		Error:      result.Error,
-		Done:       result.Done,
-		Success:    result.Success,
-		SuccessAll: result.SuccessAll,
-		DiscardFn:  result.DiscardFn,
+		Result:      result.Result,
+		Error:       result.Error,
+		Done:        result.Done,
+		Success:     result.Success,
+		SuccessAll:  result.SuccessAll,
+		DiscardFunc: result.DiscardFunc,
 	}
 }
 
@@ -376,11 +376,11 @@ func resultFromAny[R any](anyResult *common.PolicyResult[any]) *common.PolicyRes
 		result = anyResult.Result.(R)
 	}
 	return &common.PolicyResult[R]{
-		Result:     result,
-		Error:      anyResult.Error,
-		Done:       anyResult.Done,
-		Success:    anyResult.Success,
-		SuccessAll: anyResult.SuccessAll,
-		DiscardFn:  anyResult.DiscardFn,
+		Result:      result,
+		Error:       anyResult.Error,
+		Done:        anyResult.Done,
+		Success:     anyResult.Success,
+		SuccessAll:  anyResult.SuccessAll,
+		DiscardFunc: anyResult.DiscardFunc,
 	}
 }
