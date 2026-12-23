@@ -1,3 +1,14 @@
+## Unreleased
+
+### Bug Fixes
+
+- Fixed #157 - A `RetryPolicy` no longer blocks the next attempt on draining a discarded response body. Discarded results are now released asynchronously, as with `HedgePolicy`, so a server that stalls mid-body cannot stall the retry loop. Thanks to @nicdumz for the report.
+
+### Changes
+
+- When retries are exceeded, the response in `retrypolicy.ExceededError.LastResult` now has its body closed asynchronously and must not be read. Use `ReturnLastFailure` to receive the last response with its body intact.
+- `OnRetry` listeners now receive a response whose body is being closed asynchronously and must not be read. `OnRetryScheduled` and `OnRetriesExceeded` listeners may still read the body.
+
 ## 0.9.9
 
 ### Bug Fixes

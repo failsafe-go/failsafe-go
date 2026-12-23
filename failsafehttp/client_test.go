@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/iotest"
@@ -74,11 +75,12 @@ func TestClientRetryPolicyWith429ThenSuccess(t *testing.T) {
 		AssertSuccess(3, 3, 200, "foo")
 }
 
-// Asserts that responses discarded by retries are drained and closed, so their connection is reused.
+// Asserts that responses discarded by retries are drained and closed, so their connection is reused. Discarding is
+// asynchronous, so reuse relies on the drain completing during the retry delay.
 func TestClientRetryPolicyReusesConnections(t *testing.T) {
 	// Given
 	server := testutil.NewFlakyServer(t, 2, 503, 0, "foo")
-	rp := NewRetryPolicyBuilder().WithDelay(0).Build()
+	rp := NewRetryPolicyBuilder().WithDelay(50 * time.Millisecond).Build()
 
 	// When
 	resp, err := NewRoundTripper(server.Client().Transport, rp).RoundTrip(testutil.GetRequest(t, server.URL))
@@ -89,20 +91,65 @@ func TestClientRetryPolicyReusesConnections(t *testing.T) {
 }
 
 // Asserts that the last response is drained and closed when retries are exceeded, since it's not returned.
+// Discarding is asynchronous, so reuse relies on each drain completing during the retry delay or shortly after
+// the execution returns.
 func TestClientRetryPolicyReleasesLastResponseWhenExceeded(t *testing.T) {
 	// Given
 	server := testutil.NewFlakyServer(t, 4, 503, 0, "foo")
-	rt := NewRoundTripper(server.Client().Transport, NewRetryPolicyBuilder().WithMaxRetries(1).WithDelay(0).Build())
+	rt := NewRoundTripper(server.Client().Transport, NewRetryPolicyBuilder().WithMaxRetries(1).WithDelay(50*time.Millisecond).Build())
 
 	// When
 	for range 2 {
 		resp, err := rt.RoundTrip(testutil.GetRequest(t, server.URL))
 		assert.Nil(t, resp)
 		assert.ErrorIs(t, err, retrypolicy.ErrExceeded)
+		// Wait for the last response to be discarded asynchronously, so its connection returns to the pool
+		time.Sleep(50 * time.Millisecond)
 	}
 
 	// Then
 	assert.Equal(t, int32(1), server.Conns.Load())
+}
+
+// Asserts that a retry is not blocked on draining a discarded response whose body stalls after its headers.
+func TestClientRetryPolicyDoesNotBlockOnStalledBody(t *testing.T) {
+	// Given a server whose first response stalls mid-body, and whose second response succeeds
+	release := make(chan struct{})
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			w.WriteHeader(503)
+			w.(http.Flusher).Flush()
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+			return
+		}
+		_, _ = io.WriteString(w, "foo")
+	}))
+	defer server.Close()
+	defer close(release)
+	rp := NewRetryPolicyBuilder().WithMaxRetries(1).WithDelay(10 * time.Millisecond).Build()
+
+	// When
+	type result struct {
+		resp *http.Response
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		resp, err := NewRoundTripper(http.DefaultTransport, rp).RoundTrip(testutil.GetRequest(t, server.URL))
+		done <- result{resp, err}
+	}()
+
+	// Then the retry completes without waiting for the stalled body
+	select {
+	case r := <-done:
+		testutil.AssertResponse(t, r.resp, r.err, 200, "foo")
+	case <-time.After(2 * time.Second):
+		t.Fatal("retry blocked on draining the discarded response body")
+	}
 }
 
 // Asserts that the last response is returned with its body intact when retries are exceeded with ReturnLastFailure.
