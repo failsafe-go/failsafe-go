@@ -218,7 +218,8 @@ type Builder[R any] interface {
 	// prioritized rejections of executions when the limiter is full, where executions block while waiting for a permit.
 	// Enabling this allows short execution spikes to be absorbed without strictly rejecting executions when the limiter is
 	// full. Rejections are performed using the Prioritizer, which sets a rejection threshold based on the limits and queues
-	// of all the limiters being used by the Prioritizer. The amount of queueing can be configured via WithQueueing, and
+	// of all the limiters being used by the Prioritizer. A shared threshold applies only to limiters whose own queue
+	// has a positive rejection rate. The amount of queueing can be configured via WithQueueing, and
 	// defaults to an initialRejectionFactor of 2 times the current limit and a maxRejectionFactor of 3 times the current
 	// limit.
 	//

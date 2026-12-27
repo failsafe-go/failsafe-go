@@ -99,6 +99,39 @@ func TestPriorityLimiter_CanAcquirePermit(t *testing.T) {
 	})
 }
 
+func TestPriorityLimiter_SharedThreshold(t *testing.T) {
+	p := NewPrioritizer().(*internal.BasePrioritizer[*queueStats])
+	busy := NewBuilder[any]().WithLimits(1, 1, 1).WithQueueing(1, 1).BuildPrioritized(p)
+	idle := NewBuilder[any]().WithLimits(1, 1, 1).BuildPrioritized(p)
+	p.RejectionThresh.Store(200)
+
+	// A full limiter can still absorb a burst before its queue starts rejecting.
+	defer shouldAcquireWithPriority(t, busy, priority.High).Drop()
+	assert.True(t, busy.CanAcquirePermitWithLevel(100))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := busy.AcquirePermitWithLevel(ctx, 300)
+		done <- err
+	}()
+	assertQueued(t, busy, 1)
+
+	// Only the overloaded limiter should reject low levels and contribute samples.
+	assert.False(t, busy.CanAcquirePermitWithLevel(100))
+	assert.True(t, busy.CanAcquirePermitWithLevel(200))
+	low := priority.ContextWithLevel(context.Background(), 100)
+	_, err := busy.AcquirePermitWithMaxWait(low, 0)
+	assert.ErrorIs(t, err, ErrExceeded)
+	assert.Equal(t, 100, p.LevelTracker.GetLevel(1))
+	assert.True(t, idle.CanAcquirePermit(low))
+	permit, err := idle.AcquirePermitWithMaxWait(low, 0)
+	require.NoError(t, err)
+	permit.Drop()
+	cancel()
+	assert.ErrorIs(t, <-done, context.Canceled)
+}
+
 func TestPriorityLimiter_AcquirePermitWithMaxWaitAndRecord(t *testing.T) {
 	// Given
 	limiter := NewBuilder[any]().WithLimits(1, 1, 1).BuildPrioritized(NewPrioritizer())
