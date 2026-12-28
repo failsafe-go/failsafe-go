@@ -14,20 +14,25 @@ import (
 	"github.com/failsafe-go/failsafe-go/priority"
 )
 
-// NewServerInHandle returns a tap.ServerInHandle that wraps the handler with the policies. This can be used to limit
-// server side load with policies such as AdaptiveLimiter, AdaptiveThrottler, CircuitBreaker, Bulkhead, RateLimiter, and
-// Cache, and should be prefered over NewUnaryServerInterceptor since it does not waste resources for requests that are
-// rejected. Since a tap.ServerInHandle is meant to be non-blocking, be sure that any policies you're using do not have a
-// wait time configured.
+// NewServerInHandle returns a tap.ServerInHandle that wraps the handler with the policies. This can be used to reject
+// requests early, before resources are spent on them. Since a tap.ServerInHandle returns before a request is handled, it
+// can't see a request's result or hold a permit while the request is handled. This affects which policies can be used here,
+// rather than in a server's NewUnaryServerInterceptor:
+//
+//   - AdaptiveLimiter and Bulkhead can be used here to reject requests early, but the server also needs an interceptor with
+//     the same policy to acquire permits, else requests will not be limited.
+//   - RateLimiter can be used here or in an interceptor, but not both, else each request will use two permits.
+//   - CircuitBreaker, AdaptiveThrottler, and CachePolicy should be used in an interceptor instead, since they depend on the
+//     result of a request.
+//
+// Since a tap.ServerInHandle is meant to be non-blocking, be sure that a Bulkhead or RateLimiter does not have a wait time
+// configured. An AdaptiveLimiter can, since it's only checked here and never waits.
 func NewServerInHandle[R any](policies ...failsafe.Policy[R]) tap.ServerInHandle {
 	return NewServerInHandleWithExecutor(failsafe.With(policies...))
 }
 
-// NewServerInHandleWithExecutor returns a tap.ServerInHandle that wraps the handler with a failsafe.Executor. This can
-// be used to limit server side load with policies such as AdaptiveLimiter, AdaptiveThrottler, CircuitBreaker, Bulkhead,
-// RateLimiter, and Cache, and should be prefered over NewUnaryServerInterceptorWithExecutor since it does not waste
-// resources for requests that are rejected. Since a tap.ServerInHandle is meant to be non-blocking, be sure that any
-// policies you're using do not have a wait time configured.
+// NewServerInHandleWithExecutor returns a tap.ServerInHandle that wraps the handler with a failsafe.Executor. This can be
+// used to reject requests early, before resources are spent on them. See NewServerInHandle for which policies can be used.
 func NewServerInHandleWithExecutor[R any](executor failsafe.Executor[R]) tap.ServerInHandle {
 	return func(ctx context.Context, info *tap.Info) (context.Context, error) {
 		// Merge the request context with the Executor so it's available for policies
@@ -62,17 +67,17 @@ func NewServerInHandleWithLevel(innerHandle tap.ServerInHandle, ensureLevel bool
 	}
 }
 
-// NewUnaryServerInterceptor returns a grpc.UnaryServerInterceptor that wraps the handler the policies. This can be used
-// to limit server side load where the content of the request might influence whether it's rejected or not, such as with
-// a CircuitBreaker. For load limiting that does not require inspecting requests, prefer NewServerInHandle.
+// NewUnaryServerInterceptor returns a grpc.UnaryServerInterceptor that wraps the handler with the policies. This can be
+// used to limit server side load with any policy. To also reject requests before resources are spent on them, see
+// NewServerInHandle.
 // R is the response type.
 func NewUnaryServerInterceptor[R any](policies ...failsafe.Policy[R]) grpc.UnaryServerInterceptor {
 	return NewUnaryServerInterceptorWithExecutor(failsafe.With(policies...))
 }
 
-// NewUnaryServerInterceptorWithExecutor returns a grpc.UnaryServerInterceptor that wraps the handler with a failsafe.Executor. This can
-// be used to limit server side load where the content of the request might influence whether it's rejected or not, such
-// as with a CircuitBreaker. For load limiting that does not require inspecting requests, prefer NewServerInHandleWithExecutor.
+// NewUnaryServerInterceptorWithExecutor returns a grpc.UnaryServerInterceptor that wraps the handler with a
+// failsafe.Executor. This can be used to limit server side load with any policy. To also reject requests before resources
+// are spent on them, see NewServerInHandleWithExecutor.
 // R is the response type.
 func NewUnaryServerInterceptorWithExecutor[R any](executor failsafe.Executor[R]) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
