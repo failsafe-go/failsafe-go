@@ -14,6 +14,9 @@ import (
 // limiter and its queue start to become full, it uses a Prioritizer to determine which priority levels should be
 // rejected, allowing higher-priority executions to proceed while shedding lower-priority load.
 //
+// While executions are queued, higher priorities are admitted first, and executions with the same priority are admitted in
+// FIFO order.
+//
 // When a Prioritizer is shared by multiple limiters, the rejection threshold is based on the most overloaded limiter, and
 // is only used by limiters that are full. Limiters with spare capacity are not affected by others being overloaded.
 //
@@ -104,7 +107,7 @@ func (l *priorityLimiter[R]) AcquirePermitWithMaxWait(ctx context.Context, maxWa
 	}
 
 	// Acquire, blocking if necessary
-	permit, err := l.adaptiveLimiter.AcquirePermitWithMaxWait(ctx, maxWaitTime)
+	permit, err := l.acquirePermitWithPriorityAndMaxWait(ctx, priority.FromLevel(level), maxWaitTime)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +126,7 @@ func (l *priorityLimiter[R]) AcquirePermitWithLevel(ctx context.Context, level i
 	}
 
 	// Acquire, blocking if necessary
-	permit, err := l.adaptiveLimiter.AcquirePermit(ctx)
+	permit, err := l.acquirePermitWithPriority(ctx, priority.FromLevel(level))
 	if err != nil {
 		return nil, err
 	}

@@ -1,5 +1,9 @@
 ## 0.9.10
 
+### Improvements
+
+- A prioritized `AdaptiveLimiter` now admits queued executions by priority, rather than in FIFO order, so high priority executions no longer wait behind lower priorities. Low priority executions may wait longer as a result.
+
 ### Bug Fixes
 
 - Fixed #156 - `AdaptiveLimiter`s that share a `Prioritizer` no longer reject executions while they have spare capacity. The rejection threshold is now based on the most overloaded limiter, rather than the sum of all limiters, and each limiter's max queue size is now enforced.

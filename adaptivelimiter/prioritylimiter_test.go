@@ -161,6 +161,50 @@ func TestPriorityLimiter_CanAcquirePermitWithSharedPrioritizer(t *testing.T) {
 	})
 }
 
+// Asserts that queued executions are admitted by priority, and in FIFO order within a priority.
+func TestPriorityLimiter_QueuesByPriority(t *testing.T) {
+	tests := []struct {
+		name    string
+		acquire func(limiter PriorityLimiter[any], level int) (Permit, error)
+	}{
+		{"with level", func(limiter PriorityLimiter[any], level int) (Permit, error) {
+			return limiter.AcquirePermitWithLevel(context.Background(), level)
+		}},
+		{"with max wait", func(limiter PriorityLimiter[any], level int) (Permit, error) {
+			return limiter.AcquirePermitWithMaxWait(priority.ContextWithLevel(context.Background(), level), time.Minute)
+		}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a full limiter with queued executions
+			limiter := NewBuilder[any]().WithLimits(1, 1, 1).WithQueueing(10, 10).BuildPrioritized(NewPrioritizer())
+			permit := shouldAcquireWithPriority(t, limiter, priority.Low)
+			type admission struct {
+				level  int
+				permit Permit
+			}
+			admitted := make(chan admission)
+			for i, level := range []int{250, 301, 50, 350, 499, 299} {
+				go func() {
+					if permit, err := tc.acquire(limiter, level); err == nil {
+						admitted <- admission{level, permit}
+					}
+				}()
+				assertQueued(t, limiter, i+1)
+			}
+
+			// When / Then assert entries are admitted by priority, then FIFO
+			for _, expected := range []int{499, 301, 350, 250, 299, 50} {
+				permit.Drop()
+				next := <-admitted
+				assert.Equal(t, expected, next.level)
+				permit = next.permit
+			}
+		})
+	}
+}
+
 func TestPriorityLimiter_AcquirePermitWithMaxWaitAndRecord(t *testing.T) {
 	// Given
 	limiter := NewBuilder[any]().WithLimits(1, 1, 1).BuildPrioritized(NewPrioritizer())

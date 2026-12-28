@@ -18,7 +18,10 @@ const (
 	VeryHigh
 )
 
-const totalLevels = 500
+const (
+	totalLevels       = 500
+	levelsPerPriority = 100
+)
 
 // RandomLevel returns a random level for the Priority.
 func (p Priority) RandomLevel() int {
@@ -84,6 +87,11 @@ func FromContext(ctx context.Context) Priority {
 		}
 	}
 	return -1
+}
+
+// FromLevel returns the priority whose range contains the level. Levels outside of 0 to 499 return the nearest priority.
+func FromLevel(level int) Priority {
+	return min(max(Priority(level/levelsPerPriority), VeryLow), VeryHigh)
 }
 
 // LevelFromContext returns a level for the level contained within the given context, else if a priority is contained

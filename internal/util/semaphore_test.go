@@ -42,6 +42,62 @@ func TestDynamicSemaphore_Acquire(t *testing.T) {
 	})
 }
 
+func TestDynamicSemaphore_AcquireWithPriority(t *testing.T) {
+	t.Parallel()
+
+	// Fills a semaphore and adds waiters with the priorities, returning a channel that receives the index of each waiter as
+	// it's unblocked.
+	setup := func(t *testing.T, priorities ...int) (*DynamicSemaphore, chan int) {
+		s := NewDynamicSemaphore(1)
+		assert.NoError(t, s.Acquire(context.Background()))
+		unblocked := make(chan int, len(priorities))
+		for i, priority := range priorities {
+			go func() {
+				if s.AcquireWithPriority(context.Background(), priority) == nil {
+					unblocked <- i
+				}
+			}()
+			waitForWaiters(t, s, i+1)
+		}
+		return s, unblocked
+	}
+
+	t.Run("should unblock by priority then FIFO", func(t *testing.T) {
+		s, unblocked := setup(t, 1, 3, 0, 3, 4, 1)
+		for i, expected := range []int{4, 1, 3, 0, 5, 2} {
+			s.Release()
+			assert.Equal(t, expected, <-unblocked)
+			assert.Equal(t, 5-i, s.Waiters())
+			assert.Equal(t, 1, s.Used())
+		}
+	})
+
+	t.Run("should unblock by priority when size is increased", func(t *testing.T) {
+		s, unblocked := setup(t, 0, 2, 1)
+		s.SetSize(3)
+		assert.ElementsMatch(t, []int{1, 2}, []int{<-unblocked, <-unblocked})
+		assert.Equal(t, 1, s.Waiters())
+	})
+
+	t.Run("should skip waiters that are done", func(t *testing.T) {
+		s, unblocked := setup(t, 1)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error)
+		go func() {
+			done <- s.AcquireWithPriority(ctx, 4)
+		}()
+		waitForWaiters(t, s, 2)
+		assert.ErrorIs(t, s.AcquireWithPriorityAndMaxWait(context.Background(), 4, time.Millisecond), ErrWaitExceeded)
+		cancel()
+		assert.ErrorIs(t, <-done, context.Canceled)
+		assert.Equal(t, 1, s.Waiters())
+
+		s.Release()
+		assert.Equal(t, 0, <-unblocked)
+		assert.Equal(t, 0, s.Waiters())
+	})
+}
+
 func TestDynamicSemaphore_AcquireWithMaxWait(t *testing.T) {
 	t.Parallel()
 

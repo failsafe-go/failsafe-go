@@ -11,25 +11,36 @@ import (
 // ErrWaitExceeded is returned when maxWaitTime is exceeded while waiting on a permit.
 var ErrWaitExceeded = errors.New("wait time exceeded")
 
-// DynamicSemaphore is a semaphore that can be dynamically resized and allows FIFO blocking when full.
+// numWaiterPriorities is the number of priorities that waiters can have, starting from 0.
+const numWaiterPriorities = 5
+
+// DynamicSemaphore is a semaphore that can be dynamically resized and allows blocking when full. Waiters with a higher
+// priority are always unblocked first, and waiters with the same priority are unblocked in FIFO order.
 //
 // This type is concurrency safe.
 type DynamicSemaphore struct {
 	mu sync.Mutex
 
 	// Guarded by mu
-	size    int
-	used    int
-	waiters list.List
+	size       int
+	used       int
+	waiters    [numWaiterPriorities]list.List // Waiters for each priority
+	numWaiters int                            // Total waiters across all priorities
 }
 
 func NewDynamicSemaphore(size int) *DynamicSemaphore {
 	return &DynamicSemaphore{size: size}
 }
 
-// Acquire acquires a permit from the sempahore, blocking until one is made available via Release or the ctx is Done.
-// Blocking callers are unblocked in FIFO order as permits are released.
+// Acquire acquires a permit from the sempahore with the lowest priority, blocking until one is made available via Release
+// or the ctx is Done.
 func (s *DynamicSemaphore) Acquire(ctx context.Context) error {
+	return s.AcquireWithPriority(ctx, 0)
+}
+
+// AcquireWithPriority acquires a permit from the sempahore, blocking until one is made available via Release or the ctx is
+// Done. The priority must be between 0 and 4.
+func (s *DynamicSemaphore) AcquireWithPriority(ctx context.Context, priority int) error {
 	s.mu.Lock()
 
 	// See if a permit is immediately available
@@ -45,20 +56,27 @@ func (s *DynamicSemaphore) Acquire(ctx context.Context) error {
 
 	// Create a waiter for a permit
 	waiter := make(chan struct{})
-	waiterElem := s.waiters.PushBack(waiter)
+	waiterElem := s.waiters[priority].PushBack(waiter)
+	s.numWaiters++
 	s.mu.Unlock()
 
 	select {
 	case <-waiter:
 		return nil
 	case <-ctx.Done():
-		return s.drainWaiter(waiter, waiterElem, ctx.Err())
+		return s.drainWaiter(priority, waiter, waiterElem, ctx.Err())
 	}
 }
 
-// AcquireWithMaxWait acquires a permit from the sempahore, blocking until one is made available via Release, the ctx is Done, or
-// the maxWaitTime is hit. Blocking callers are unblocked in FIFO order as permits are released.
+// AcquireWithMaxWait acquires a permit from the sempahore with the lowest priority, blocking until one is made available
+// via Release, the ctx is Done, or the maxWaitTime is hit.
 func (s *DynamicSemaphore) AcquireWithMaxWait(ctx context.Context, maxWaitTime time.Duration) error {
+	return s.AcquireWithPriorityAndMaxWait(ctx, 0, maxWaitTime)
+}
+
+// AcquireWithPriorityAndMaxWait acquires a permit from the sempahore, blocking until one is made available via Release, the
+// ctx is Done, or the maxWaitTime is hit. The priority must be between 0 and 4.
+func (s *DynamicSemaphore) AcquireWithPriorityAndMaxWait(ctx context.Context, priority int, maxWaitTime time.Duration) error {
 	s.mu.Lock()
 
 	// See if a permit is immediately available
@@ -80,7 +98,8 @@ func (s *DynamicSemaphore) AcquireWithMaxWait(ctx context.Context, maxWaitTime t
 
 	// Create a waiter for a permit
 	waiter := make(chan struct{})
-	waiterElem := s.waiters.PushBack(waiter)
+	waiterElem := s.waiters[priority].PushBack(waiter)
+	s.numWaiters++
 	timer := time.NewTimer(maxWaitTime)
 	defer timer.Stop()
 	s.mu.Unlock()
@@ -89,14 +108,14 @@ func (s *DynamicSemaphore) AcquireWithMaxWait(ctx context.Context, maxWaitTime t
 	case <-waiter:
 		return nil
 	case <-ctx.Done():
-		return s.drainWaiter(waiter, waiterElem, ctx.Err())
+		return s.drainWaiter(priority, waiter, waiterElem, ctx.Err())
 	case <-timer.C:
-		return s.drainWaiter(waiter, waiterElem, ErrWaitExceeded)
+		return s.drainWaiter(priority, waiter, waiterElem, ErrWaitExceeded)
 	}
 }
 
 // drainWaiter drains a waiter when an Acquire attempt times out. Returns nil if the waiter is ready, else the err.
-func (s *DynamicSemaphore) drainWaiter(waiter chan struct{}, waiterElem *list.Element, err error) error {
+func (s *DynamicSemaphore) drainWaiter(priority int, waiter chan struct{}, waiterElem *list.Element, err error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	select {
@@ -105,7 +124,8 @@ func (s *DynamicSemaphore) drainWaiter(waiter chan struct{}, waiterElem *list.El
 		return nil
 	default:
 		// Remove waiter if done prematurely
-		s.waiters.Remove(waiterElem)
+		s.waiters[priority].Remove(waiterElem)
+		s.numWaiters--
 		return err
 	}
 }
@@ -136,8 +156,8 @@ func (s *DynamicSemaphore) Release() {
 	s.used--
 
 	// If we have waiters and capacity, wake up the next waiter
-	if s.used < s.size && s.waiters.Len() > 0 {
-		s.wakeAndAcquire(s.waiters.Front())
+	if s.used < s.size && s.numWaiters > 0 {
+		s.wakeAndAcquire()
 	}
 }
 
@@ -148,20 +168,27 @@ func (s *DynamicSemaphore) SetSize(size int) {
 
 	// If capacity increased, wake up waiters that can now acquire
 	if size > s.size {
-		for s.used < size && s.waiters.Len() > 0 {
-			s.wakeAndAcquire(s.waiters.Front())
+		for s.used < size && s.numWaiters > 0 {
+			s.wakeAndAcquire()
 		}
 	}
 
 	s.size = size
 }
 
-// Wakes a blocked waiter and acquires a permit.
-// Requires s.mu to be locked before calling.
-func (s *DynamicSemaphore) wakeAndAcquire(waiterElem *list.Element) {
-	s.used++
-	s.waiters.Remove(waiterElem)
-	close(waiterElem.Value.(chan struct{}))
+// Wakes the first blocked waiter with the highest priority and acquires a permit for it.
+// Requires s.mu to be locked and s.numWaiters to be > 0 before calling.
+func (s *DynamicSemaphore) wakeAndAcquire() {
+	for priority := numWaiterPriorities - 1; priority >= 0; priority-- {
+		waiters := &s.waiters[priority]
+		if waiterElem := waiters.Front(); waiterElem != nil {
+			s.used++
+			s.numWaiters--
+			waiters.Remove(waiterElem)
+			close(waiterElem.Value.(chan struct{}))
+			return
+		}
+	}
 }
 
 func (s *DynamicSemaphore) IsFull() bool {
@@ -174,7 +201,7 @@ func (s *DynamicSemaphore) IsFull() bool {
 func (s *DynamicSemaphore) Waiters() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.waiters.Len()
+	return s.numWaiters
 }
 
 // Used returns how many permits are currently in use.

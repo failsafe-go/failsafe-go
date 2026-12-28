@@ -224,6 +224,10 @@ type Builder[R any] interface {
 	//
 	// The Prioritizer can and should be shared across all limiter instances that need to coordinate prioritization.
 	// Prioritized rejection is disabled by default, which means no executions will block when the limiter is full.
+	//
+	// Queued executions with a higher priority are always admitted before those with a lower priority, so low priority
+	// executions may wait for as long as the limiter is overloaded. To bound how long they wait, use WithMaxWaitTime or a
+	// Context with a timeout.
 	BuildPrioritized(prioritizer priority.Prioritizer) PriorityLimiter[R]
 }
 
@@ -476,14 +480,25 @@ type adaptiveLimiter[R any] struct {
 func (*adaptiveLimiter[R]) ResultAgnostic() {}
 
 func (l *adaptiveLimiter[R]) AcquirePermit(ctx context.Context) (Permit, error) {
-	if err := l.semaphore.Acquire(ctx); err != nil {
+	return l.acquirePermitWithPriority(ctx, 0)
+}
+
+// acquirePermitWithPriority acquires a permit, where higher priorities are unblocked first if the limiter is full.
+func (l *adaptiveLimiter[R]) acquirePermitWithPriority(ctx context.Context, priority priority.Priority) (Permit, error) {
+	if err := l.semaphore.AcquireWithPriority(ctx, int(priority)); err != nil {
 		return nil, err
 	}
 	return l.newPermit(), nil
 }
 
 func (l *adaptiveLimiter[R]) AcquirePermitWithMaxWait(ctx context.Context, maxWaitTime time.Duration) (Permit, error) {
-	if err := l.semaphore.AcquireWithMaxWait(ctx, maxWaitTime); err != nil {
+	return l.acquirePermitWithPriorityAndMaxWait(ctx, 0, maxWaitTime)
+}
+
+// acquirePermitWithPriorityAndMaxWait acquires a permit, where higher priorities are unblocked first if the limiter is
+// full.
+func (l *adaptiveLimiter[R]) acquirePermitWithPriorityAndMaxWait(ctx context.Context, priority priority.Priority, maxWaitTime time.Duration) (Permit, error) {
+	if err := l.semaphore.AcquireWithPriorityAndMaxWait(ctx, int(priority), maxWaitTime); err != nil {
 		if errors.Is(err, util.ErrWaitExceeded) {
 			err = ErrExceeded
 		}

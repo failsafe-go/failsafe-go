@@ -11,6 +11,15 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestFromLevel(t *testing.T) {
+	for p := VeryLow; p <= VeryHigh; p++ {
+		assert.Equal(t, p, FromLevel(p.MinLevel()))
+		assert.Equal(t, p, FromLevel(p.MaxLevel()))
+	}
+	assert.Equal(t, VeryLow, FromLevel(-200))
+	assert.Equal(t, VeryHigh, FromLevel(1000))
+}
+
 func TestPriority_RandomLevel(t *testing.T) {
 	level := High.RandomLevel()
 	assert.GreaterOrEqual(t, level, 300)
