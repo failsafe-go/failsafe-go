@@ -49,6 +49,7 @@ func TestPrioritizer_WithLogger(t *testing.T) {
 		Level: slog.LevelDebug,
 	}))
 	p := NewPrioritizerBuilder().WithLogger(logger).Build()
+	NewBuilder[any]().BuildPrioritized(p) // Register limiter with prioritizer
 
 	// When
 	p.Calibrate()
@@ -81,39 +82,26 @@ func TestPrioritizer_ScheduleCalibrations(t *testing.T) {
 	assert.LessOrEqual(t, p.RejectionThreshold(), 199)
 }
 
-func TestQueueRejectionStrategy_CombineStats(t *testing.T) {
-	strategy := &queueRejectionStrategy{}
-	statsFuncs := []func() *queueStats{
-		func() *queueStats {
-			return &queueStats{
-				limit:              5,
-				queued:             1,
-				rejectionThreshold: 8,
-				maxQueue:           10,
-			}
-		},
-		func() *queueStats {
-			return &queueStats{
-				limit:              15,
-				queued:             4,
-				rejectionThreshold: 20,
-				maxQueue:           25,
-			}
-		},
-		func() *queueStats {
-			return &queueStats{
-				limit:              25,
-				queued:             8,
-				rejectionThreshold: 35,
-				maxQueue:           50,
-			}
-		},
+func TestPrioritizer_CalibrateWithoutLimiters(t *testing.T) {
+	p := NewPrioritizer()
+	p.Calibrate()
+
+	assert.Equal(t, 0.0, p.RejectionRate())
+	assert.Equal(t, 0, p.RejectionThreshold())
+}
+
+// Tests that the most overloaded limiter's stats are used, regardless of the spare capacity in other limiters.
+func TestMostOverloaded(t *testing.T) {
+	statsFn := func(stats *queueStats) func() *queueStats {
+		return func() *queueStats { return stats }
 	}
+	idle := &queueStats{limit: 100, queued: 0, rejectionThreshold: 200, maxQueue: 300}
+	slightlyOverloaded := &queueStats{limit: 20, queued: 45, rejectionThreshold: 40, maxQueue: 60}
+	overloaded := &queueStats{limit: 5, queued: 14, rejectionThreshold: 10, maxQueue: 15}
 
-	result := strategy.CombineStats(statsFuncs)
+	result := mostOverloaded([]func() *queueStats{statsFn(idle), statsFn(overloaded), statsFn(slightlyOverloaded)})
+	assert.Equal(t, overloaded, result)
+	assert.Equal(t, .8, result.ComputeRejectionRate())
 
-	assert.Equal(t, 45, result.limit)
-	assert.Equal(t, 13, result.queued)
-	assert.Equal(t, 63, result.rejectionThreshold)
-	assert.Equal(t, 85, result.maxQueue)
+	assert.Equal(t, 0.0, mostOverloaded([]func() *queueStats{statsFn(idle)}).ComputeRejectionRate())
 }

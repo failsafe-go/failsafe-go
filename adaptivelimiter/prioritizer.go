@@ -14,7 +14,7 @@ func NewPrioritizer() priority.Prioritizer {
 func NewPrioritizerBuilder() PrioritizerBuilder {
 	return &prioritizerConfig{
 		BasePrioritizerConfig: &internal.BasePrioritizerConfig[*queueStats]{
-			Strategy: &queueRejectionStrategy{},
+			RejectionStats: mostOverloaded,
 		},
 	}
 }
@@ -40,17 +40,14 @@ func (c *prioritizerConfig) WithUsageTracker(usageTracker priority.UsageTracker)
 	return c
 }
 
-// Implements priority.RejectionStrategy.
-type queueRejectionStrategy struct{}
-
-func (s *queueRejectionStrategy) CombineStats(statsFuncs []func() *queueStats) *queueStats {
-	var result queueStats
-	for _, statsFn := range statsFuncs {
-		stats := statsFn()
-		result.limit += stats.limit
-		result.queued += stats.queued
-		result.rejectionThreshold += stats.rejectionThreshold
-		result.maxQueue += stats.maxQueue
+// mostOverloaded returns the stats for the most overloaded limiter, which is the one with the highest rejection rate.
+// At least one statsFunc is required.
+func mostOverloaded(statsFuncs []func() *queueStats) *queueStats {
+	worst := statsFuncs[0]()
+	for _, statsFn := range statsFuncs[1:] {
+		if stats := statsFn(); stats.ComputeRejectionRate() > worst.ComputeRejectionRate() {
+			worst = stats
+		}
 	}
-	return &result
+	return worst
 }
