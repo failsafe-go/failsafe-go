@@ -181,6 +181,8 @@ Executions are performed with no delay until they exceed the max rate, after whi
 will block and wait until the max wait time is exceeded.
 */
 func NewSmoothBuilder[R any](maxExecutions uint, period time.Duration) Builder[R] {
+	util.Assert(maxExecutions > 0, "maxExecutions must be > 0")
+	util.Assert(period > 0, "period must be > 0")
 	return &config[R]{
 		interval: period / time.Duration(maxExecutions),
 	}
@@ -197,6 +199,7 @@ Executions are performed with no delay until they exceed the maxRate, after whic
 and wait until the max wait time is exceeded.
 */
 func NewSmoothBuilderWithMaxRate[R any](maxRate time.Duration) Builder[R] {
+	util.Assert(maxRate > 0, "maxRate must be > 0")
 	return &config[R]{
 		interval: maxRate,
 	}
@@ -223,6 +226,8 @@ Executions are performed with no delay up until the maxExecutions are reached fo
 executions are either rejected or will block and wait until the max wait time is exceeded.
 */
 func NewBurstyBuilder[R any](maxExecutions uint, period time.Duration) Builder[R] {
+	util.Assert(maxExecutions > 0, "maxExecutions must be > 0")
+	util.Assert(period > 0, "period must be > 0")
 	return &config[R]{
 		periodPermits: int(maxExecutions),
 		period:        period,
