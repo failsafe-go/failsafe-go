@@ -150,8 +150,9 @@ func (s *throttlerStats) DebugLogArgs() []any {
 	return nil
 }
 
-// Must be locked externally
 func (t *priorityThrottler[R]) getThrottlerStats() *throttlerStats {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	return &throttlerStats{
 		executions: float64(t.ExecutionCount()),
 		rejectionRate: computeRejectionRate(
