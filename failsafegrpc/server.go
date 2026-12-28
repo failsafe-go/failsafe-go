@@ -30,8 +30,12 @@ func NewServerInHandle[R any](policies ...failsafe.Policy[R]) tap.ServerInHandle
 // policies you're using do not have a wait time configured.
 func NewServerInHandleWithExecutor[R any](executor failsafe.Executor[R]) tap.ServerInHandle {
 	return func(ctx context.Context, info *tap.Info) (context.Context, error) {
+		// Merge the request context with the Executor so it's available for policies
+		mergedCtx, cancel := util.MergeContexts(ctx, executor.Context())
+		defer cancel(nil)
+
 		// Pass a hint to executors that they should perform a check-only execution
-		execCtx := context.WithValue(executor.Context(), policy.CheckOnlyKey, true)
+		execCtx := context.WithValue(mergedCtx, policy.CheckOnlyKey, true)
 		return ctx, executor.WithContext(execCtx).Run(func() error {
 			// The execution is a noop since it's meant to be used with load limiting policies
 			return nil
@@ -53,10 +57,12 @@ func NewUnaryServerInterceptor[R any](policies ...failsafe.Policy[R]) grpc.Unary
 // R is the response type.
 func NewUnaryServerInterceptorWithExecutor[R any](executor failsafe.Executor[R]) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		return executor.GetWithExecution(func(exec failsafe.Execution[R]) (R, error) {
-			mergedCtx, cancel := util.MergeContexts(ctx, exec.Context())
-			defer cancel(nil)
-			resp, err := handler(mergedCtx, req)
+		// Merge the request context with the Executor so it's available for policies
+		mergedCtx, cancel := util.MergeContexts(ctx, executor.Context())
+		defer cancel(nil)
+
+		return executor.WithContext(mergedCtx).GetWithExecution(func(exec failsafe.Execution[R]) (R, error) {
+			resp, err := handler(exec.Context(), req)
 			var response R
 			response, _ = resp.(R)
 			return response, err

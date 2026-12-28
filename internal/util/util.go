@@ -105,6 +105,15 @@ func mergeContexts(ctx1, ctx2 context.Context, cancellable bool) (context.Contex
 		ctx1:    ctx1,
 		ctx2:    ctx2,
 	}
+
+	// Propagate any existing cancellation immediately, rather than waiting for the goroutine below
+	for _, parent := range []context.Context{ctx1, ctx2} {
+		if err := parent.Err(); err != nil {
+			cancel(err)
+			return merged, cancel
+		}
+	}
+
 	go func() {
 		select {
 		case <-ctx.Done():

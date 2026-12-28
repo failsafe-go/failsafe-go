@@ -205,6 +205,19 @@ func TestMergeContexts(t *testing.T) {
 		}
 	})
 
+	t.Run("is canceled immediately when a context is already canceled", func(t *testing.T) {
+		ctx1, cancel1 := context.WithCancel(context.Background())
+		defer cancel1()
+		ctx2, cancel2 := context.WithCancel(context.Background())
+		cancel2()
+
+		merged1, _ := MergeContexts(ctx1, ctx2)
+		merged2, _ := MergeContexts(ctx2, ctx1)
+
+		assert.ErrorIs(t, merged1.Err(), context.Canceled)
+		assert.ErrorIs(t, merged2.Err(), context.Canceled)
+	})
+
 	t.Run("stops watcher goroutine when canceled", func(t *testing.T) {
 		ctx1, cancel1 := context.WithCancel(context.Background())
 		defer cancel1()

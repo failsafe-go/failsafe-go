@@ -26,10 +26,12 @@ func NewHandler(innerHandler http.Handler, policies ...failsafe.Policy[*http.Res
 // innerHandler. The policies are composed around responses and will handle responses in reverse order.
 func NewHandlerWithExecutor(innerHandler http.Handler, executor failsafe.Executor[*http.Response]) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		err := executor.RunWithExecution(func(exec failsafe.Execution[*http.Response]) error {
-			mergedCtx, cancel := util.MergeContexts(r.Context(), exec.Context())
-			defer cancel(nil)
-			innerHandler.ServeHTTP(w, r.WithContext(mergedCtx))
+		// Merge the request context with the Executor so it's available for policies
+		mergedCtx, cancel := util.MergeContexts(r.Context(), executor.Context())
+		defer cancel(nil)
+
+		err := executor.WithContext(mergedCtx).RunWithExecution(func(exec failsafe.Execution[*http.Response]) error {
+			innerHandler.ServeHTTP(w, r.WithContext(exec.Context()))
 			return nil
 		})
 

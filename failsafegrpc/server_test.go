@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/tap"
 
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/adaptivelimiter"
@@ -74,6 +75,22 @@ func TestServerPriorityLimiter(t *testing.T) {
 	// When / Then
 	testServerFailure(t, nil, server, executor,
 		1, 0, adaptivelimiter.ErrExceeded, true)
+}
+
+// Asserts that policies can use values from a request's context.
+func TestServerPoliciesUseRequestContext(t *testing.T) {
+	cache, failsafeCache := policytesting.NewCache[any]()
+	cp := cachepolicy.New[any](failsafeCache)
+
+	_, err := NewServerInHandle(cp)(cachepolicy.ContextWithCacheKey(context.Background(), "tap"), &tap.Info{})
+	assert.NoError(t, err)
+	_, err = NewUnaryServerInterceptor(cp)(cachepolicy.ContextWithCacheKey(context.Background(), "interceptor"), nil, nil, func(context.Context, any) (any, error) {
+		return "foo", nil
+	})
+	assert.NoError(t, err)
+
+	assert.Contains(t, cache, "tap")
+	assert.Contains(t, cache, "interceptor")
 }
 
 // Asserts that providing a context to either the executor or a request that is canceled results in the execution being canceled.

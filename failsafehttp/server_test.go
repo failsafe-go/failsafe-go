@@ -12,6 +12,7 @@ import (
 
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/bulkhead"
+	"github.com/failsafe-go/failsafe-go/cachepolicy"
 	"github.com/failsafe-go/failsafe-go/circuitbreaker"
 	"github.com/failsafe-go/failsafe-go/hedgepolicy"
 	"github.com/failsafe-go/failsafe-go/internal/policytesting"
@@ -150,6 +151,17 @@ func TestServerCancelWithTimeout(t *testing.T) {
 		With(to).
 		AssertFailureResult(1, 1, 503, timeout.ErrExceeded.Error())
 	assert.True(t, start.Add(time.Second).After(time.Now()), "timeout should immediately exit execution")
+}
+
+// Asserts that policies can use values from a request's context.
+func TestServerPoliciesUseRequestContext(t *testing.T) {
+	cache, failsafeCache := policytesting.NewCache[*http.Response]()
+	handler := NewHandler(testutil.MockHandler(200, "foo"), cachepolicy.New[*http.Response](failsafeCache))
+
+	ctx := cachepolicy.ContextWithCacheKey(context.Background(), "foo")
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx))
+
+	assert.Contains(t, cache, "foo")
 }
 
 func testServer(t *testing.T, handler http.HandlerFunc) *tester {
