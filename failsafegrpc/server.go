@@ -43,6 +43,25 @@ func NewServerInHandleWithExecutor[R any](executor failsafe.Executor[R]) tap.Ser
 	}
 }
 
+// NewServerInHandleWithLevel extracts adaptivelimiter priority and level information from an incoming request and adds a
+// level to the context that is passed to the innerHandle, and to any interceptors and handlers that follow. If a level is
+// present in the incoming request metadata, it's added to the context. If a level is not present but a priority is, and
+// ensureLevel is true, then the priority will be converted to a level, else if a priority is present it will be passed
+// through the context. If the context already has a level, it's not changed.
+//
+// This can be used with a prioritized AdaptiveLimiter to reject requests early. Since a tap.ServerInHandle only checks if
+// an AdaptiveLimiter has capacity, an interceptor is also needed to acquire permits:
+//
+//	grpc.NewServer(
+//		grpc.InTapHandle(failsafegrpc.NewServerInHandleWithLevel(failsafegrpc.NewServerInHandle(limiter), true)),
+//		grpc.UnaryInterceptor(failsafegrpc.NewUnaryServerInterceptor(limiter)),
+//	)
+func NewServerInHandleWithLevel(innerHandle tap.ServerInHandle, ensureLevel bool) tap.ServerInHandle {
+	return func(ctx context.Context, info *tap.Info) (context.Context, error) {
+		return innerHandle(contextWithLevel(ctx, ensureLevel), info)
+	}
+}
+
 // NewUnaryServerInterceptor returns a grpc.UnaryServerInterceptor that wraps the handler the policies. This can be used
 // to limit server side load where the content of the request might influence whether it's rejected or not, such as with
 // a CircuitBreaker. For load limiting that does not require inspecting requests, prefer NewServerInHandle.
@@ -73,27 +92,36 @@ func NewUnaryServerInterceptorWithExecutor[R any](executor failsafe.Executor[R])
 // NewUnaryServerInterceptorWithLevel extracts adaptivelimiter priority and level information from an incoming request
 // and adds a level to the handling context. If a level is present in the incoming request metadata, it's added to the
 // context. If a level is not present but a priority is, and ensureLevel is true, then the priority will be converted
-// to a level, else if a priority is present it will be passed through the context.
+// to a level, else if a priority is present it will be passed through the context. If the context already has a level,
+// such as from NewServerInHandleWithLevel, it's not changed.
 func NewUnaryServerInterceptorWithLevel(ensureLevel bool) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		if md, ok := metadata.FromIncomingContext(ctx); ok {
-			if levels := md.Get(levelMetadataKey); len(levels) > 0 {
-				if level, err := strconv.Atoi(levels[0]); err == nil {
-					return handler(priority.ContextWithLevel(ctx, level), req)
-				}
+		return handler(contextWithLevel(ctx, ensureLevel), req)
+	}
+}
+
+// contextWithLevel returns a context with the level or priority from the ctx's incoming metadata, if any. If the ctx
+// already has a level, it's returned as is, so that a priority is only converted to a level once per request.
+func contextWithLevel(ctx context.Context, ensureLevel bool) context.Context {
+	if ctx.Value(priority.LevelKey) != nil {
+		return ctx
+	}
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		if levels := md.Get(levelMetadataKey); len(levels) > 0 {
+			if level, err := strconv.Atoi(levels[0]); err == nil {
+				return priority.ContextWithLevel(ctx, level)
 			}
-			if priorities := md.Get(priorityMetadataKey); len(priorities) > 0 {
-				if priorityInt, err := strconv.Atoi(priorities[0]); err == nil {
-					p := priority.Priority(priorityInt)
-					if ensureLevel {
-						return handler(priority.ContextWithLevel(ctx, p.RandomLevel()), req)
-					} else {
-						return handler(p.AddTo(ctx), req)
-					}
+		}
+		if priorities := md.Get(priorityMetadataKey); len(priorities) > 0 {
+			if priorityInt, err := strconv.Atoi(priorities[0]); err == nil {
+				p := priority.Priority(priorityInt)
+				if ensureLevel {
+					return priority.ContextWithLevel(ctx, p.RandomLevel())
+				} else {
+					return p.AddTo(ctx)
 				}
 			}
 		}
-
-		return handler(ctx, req)
 	}
+	return ctx
 }

@@ -197,6 +197,24 @@ func testServer[R any](t *testing.T, requestCtxFn func() context.Context, server
 	}
 }
 
+// Asserts that a level is available to the inner handle, and that a later interceptor uses the same level.
+func TestNewServerInHandleWithLevel(t *testing.T) {
+	var level any
+	handle := NewServerInHandleWithLevel(func(ctx context.Context, _ *tap.Info) (context.Context, error) {
+		level = ctx.Value(priority.LevelKey)
+		return ctx, nil
+	}, true)
+
+	ctx, err := handle(metadata.NewIncomingContext(context.Background(), metadata.Pairs(priorityMetadataKey, "2")), &tap.Info{})
+	assert.NoError(t, err)
+	assert.Equal(t, priority.Medium, priority.FromLevel(level.(int)))
+
+	_, _ = NewUnaryServerInterceptorWithLevel(true)(ctx, nil, nil, func(ctx context.Context, _ any) (any, error) {
+		assert.Equal(t, level, ctx.Value(priority.LevelKey))
+		return nil, nil
+	})
+}
+
 func TestNewUnaryServerInterceptorWithLevel(t *testing.T) {
 	// Returns a level, if available, else a priority as the handled result
 	mockHandler := func(ctx context.Context, req any) (any, error) {
