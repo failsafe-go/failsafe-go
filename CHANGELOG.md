@@ -1,3 +1,9 @@
+## 0.9.10
+
+### Bug Fixes
+
+- Fixed #156 - `AdaptiveLimiter`s that share a `Prioritizer` no longer reject executions while they have spare capacity. The rejection threshold is now based on the most overloaded limiter, rather than the sum of all limiters, and each limiter's max queue size is now enforced.
+
 ## 0.9.9
 
 ### Bug Fixes

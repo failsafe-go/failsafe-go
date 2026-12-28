@@ -49,7 +49,7 @@ const (
 // limiter is full can be enabled via WithQueueing.
 //
 // Prioritized rejections can be enabled via BuildPrioritized, which accepts a Prioritizer that regularly determines a
-// rejection threshold based on recent queueing across limiters.
+// rejection threshold based on recent queueing in the most overloaded limiter.
 //
 // R is the execution result type. This type is concurrency safe.
 type AdaptiveLimiter[R any] interface {
@@ -217,10 +217,10 @@ type Builder[R any] interface {
 	// BuildPrioritized returns a new PrioritizedLimiter using the builder's configuration. This enables queueing and
 	// prioritized rejections of executions when the limiter is full, where executions block while waiting for a permit.
 	// Enabling this allows short execution spikes to be absorbed without strictly rejecting executions when the limiter is
-	// full. Rejections are performed using the Prioritizer, which sets a rejection threshold based on the limits and queues
-	// of all the limiters being used by the Prioritizer. The amount of queueing can be configured via WithQueueing, and
-	// defaults to an initialRejectionFactor of 2 times the current limit and a maxRejectionFactor of 3 times the current
-	// limit.
+	// full. Rejections are performed using the Prioritizer, which sets a rejection threshold based on the limit and queue
+	// of the most overloaded limiter being used by the Prioritizer. The threshold is only used by limiters that are
+	// full. The amount of queueing can be configured via WithQueueing, and defaults to an initialRejectionFactor of
+	// 2 times the current limit and a maxRejectionFactor of 3 times the current limit.
 	//
 	// The Prioritizer can and should be shared across all limiter instances that need to coordinate prioritization.
 	// Prioritized rejection is disabled by default, which means no executions will block when the limiter is full.

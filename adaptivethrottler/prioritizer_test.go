@@ -6,11 +6,9 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestThrottlerRejectionStrategy_CombineStats(t *testing.T) {
-	strategy := &throttlerRejectionStrategy{}
-
+func TestWeightedAverage(t *testing.T) {
 	t.Run("with empty stats", func(t *testing.T) {
-		result := strategy.CombineStats([]func() *throttlerStats{})
+		result := weightedAverage([]func() *throttlerStats{})
 
 		assert.Equal(t, 0.0, result.executions)
 		assert.Equal(t, 0.0, result.rejectionRate)
@@ -28,7 +26,7 @@ func TestThrottlerRejectionStrategy_CombineStats(t *testing.T) {
 			},
 		}
 
-		result := strategy.CombineStats(statsFuncs)
+		result := weightedAverage(statsFuncs)
 
 		assert.Equal(t, 100.0, result.executions)
 		assert.Equal(t, 0.2, result.rejectionRate)
@@ -53,7 +51,7 @@ func TestThrottlerRejectionStrategy_CombineStats(t *testing.T) {
 			},
 		}
 
-		result := strategy.CombineStats(statsFuncs)
+		result := weightedAverage(statsFuncs)
 
 		assert.Equal(t, 200.0, result.executions)
 		assert.Equal(t, 0.3, result.rejectionRate)
@@ -78,7 +76,7 @@ func TestThrottlerRejectionStrategy_CombineStats(t *testing.T) {
 			},
 		}
 
-		result := strategy.CombineStats(statsFuncs)
+		result := weightedAverage(statsFuncs)
 
 		assert.Equal(t, 200.0, result.executions)
 		assert.Equal(t, 0.475, result.rejectionRate)
@@ -103,7 +101,7 @@ func TestThrottlerRejectionStrategy_CombineStats(t *testing.T) {
 			},
 		}
 
-		result := strategy.CombineStats(statsFuncs)
+		result := weightedAverage(statsFuncs)
 
 		assert.Equal(t, 100.0, result.executions)
 		assert.Equal(t, 0.3, result.rejectionRate)
@@ -124,7 +122,7 @@ func TestThrottlerRejectionStrategy_CombineStats(t *testing.T) {
 			},
 		}
 
-		result := strategy.CombineStats(statsFuncs)
+		result := weightedAverage(statsFuncs)
 
 		assert.Equal(t, 100.0, result.executions)
 		assert.Equal(t, 0.4, result.rejectionRate)

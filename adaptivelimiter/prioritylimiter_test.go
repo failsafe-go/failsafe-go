@@ -99,6 +99,68 @@ func TestPriorityLimiter_CanAcquirePermit(t *testing.T) {
 	})
 }
 
+// Tests how limiters that share a prioritizer are affected by each other. See issue #156.
+func TestPriorityLimiter_CanAcquirePermitWithSharedPrioritizer(t *testing.T) {
+	// Given two limiters that queue up to 2 executions before they're overloaded, and 4 at most
+	setup := func(t *testing.T) (p *internal.BasePrioritizer[*queueStats], a, b *priorityLimiter[any], fill func(l *priorityLimiter[any], queued int)) {
+		p = NewPrioritizer().(*internal.BasePrioritizer[*queueStats])
+		newLimiter := func(limit uint) *priorityLimiter[any] {
+			return NewBuilder[any]().WithLimits(limit, limit, limit).WithQueueing(2, 4).BuildPrioritized(p).(*priorityLimiter[any])
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		return p, newLimiter(1), newLimiter(1), func(l *priorityLimiter[any], queued int) {
+			for range l.Limit() {
+				shouldAcquireWithPriority(t, l, priority.High)
+			}
+			for i := range queued {
+				go l.AcquirePermitWithPriority(ctx, priority.High)
+				assertQueued(t, l, i+1)
+			}
+		}
+	}
+	ctx := context.Background()
+
+	t.Run("should not reject when only another limiter is overloaded", func(t *testing.T) {
+		p, a, b, fill := setup(t)
+		fill(a, 3)
+		p.RejectionThresh.Store(200)
+
+		assert.False(t, a.CanAcquirePermitWithPriority(ctx, priority.Low))
+		assert.True(t, a.CanAcquirePermitWithPriority(ctx, priority.High))
+		assert.True(t, b.CanAcquirePermitWithPriority(ctx, priority.Low))
+	})
+
+	t.Run("should use same threshold when both limiters are full", func(t *testing.T) {
+		p, a, b, fill := setup(t)
+		fill(a, 3)
+		fill(b, 0)
+		p.RejectionThresh.Store(200)
+
+		for _, l := range []*priorityLimiter[any]{a, b} {
+			assert.False(t, l.CanAcquirePermitWithPriority(ctx, priority.Low))
+			assert.True(t, l.CanAcquirePermitWithPriority(ctx, priority.High))
+		}
+	})
+
+	t.Run("should not queue more than each limiter's max", func(t *testing.T) {
+		_, a, b, fill := setup(t)
+		fill(a, 4)
+
+		assert.False(t, a.CanAcquirePermitWithPriority(ctx, priority.High))
+		assert.True(t, b.CanAcquirePermitWithPriority(ctx, priority.High))
+	})
+
+	t.Run("should base rejection rate on the most overloaded limiter", func(t *testing.T) {
+		p, a, _, fill := setup(t)
+		NewBuilder[any]().WithLimits(100, 100, 100).BuildPrioritized(p)
+		fill(a, 3)
+
+		p.Calibrate()
+		assert.Equal(t, .5, p.RejectionRate())
+	})
+}
+
 func TestPriorityLimiter_AcquirePermitWithMaxWaitAndRecord(t *testing.T) {
 	// Given
 	limiter := NewBuilder[any]().WithLimits(1, 1, 1).BuildPrioritized(NewPrioritizer())

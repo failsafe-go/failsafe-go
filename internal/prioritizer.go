@@ -16,8 +16,10 @@ type BasePrioritizerConfig[S Stats] struct {
 	logger             *slog.Logger
 	LevelTracker       priority.LevelTracker
 	UsageTracker       priority.UsageTracker
-	Strategy           RejectionStrategy[S]
 	onThresholdChanged func(event priority.ThresholdChangedEvent)
+
+	// RejectionStats returns the stats that rejections should be based on, given the stats for each registered policy.
+	RejectionStats func(statsFuncs []func() S) S
 }
 
 var _ priority.PrioritizerBuilder = &BasePrioritizerConfig[Stats]{}
@@ -55,10 +57,6 @@ type Stats interface {
 	DebugLogArgs() []any
 }
 
-type RejectionStrategy[S any] interface {
-	CombineStats(statsFuncs []func() S) (totalStats S)
-}
-
 // BasePrioritizer provides a base implementation of a Prioritizer.
 type BasePrioritizer[S Stats] struct {
 	BasePrioritizerConfig[S]
@@ -92,12 +90,17 @@ func (p *BasePrioritizer[S]) RegisteredPolicies() int {
 	return int(p.numStats.Load())
 }
 
-// Calibrate computes a combined rejection rate and threshold based on all registered statsFuncs.
+// Calibrate computes a rejection rate and threshold based on the RejectionStats for all registered statsFuncs. This does
+// nothing if no statsFuncs are registered.
 func (p *BasePrioritizer[S]) Calibrate() {
 	p.mu.Lock()
+	if len(p.statsFuncs) == 0 {
+		p.mu.Unlock()
+		return
+	}
 
-	combinedStats := p.Strategy.CombineStats(p.statsFuncs)
-	p.rejectionRate = combinedStats.ComputeRejectionRate()
+	stats := p.RejectionStats(p.statsFuncs)
+	p.rejectionRate = stats.ComputeRejectionRate()
 
 	var newThresh int32
 	if p.rejectionRate > 0 {
@@ -107,7 +110,7 @@ func (p *BasePrioritizer[S]) Calibrate() {
 	oldThresh := p.RejectionThresh.Swap(newThresh)
 
 	if p.logger != nil && p.logger.Enabled(nil, slog.LevelDebug) {
-		extraArgs := combinedStats.DebugLogArgs()
+		extraArgs := stats.DebugLogArgs()
 		p.logger.Debug("prioritizer calibration",
 			append([]any{
 				"newRate", fmt.Sprintf("%.2f", p.rejectionRate),
