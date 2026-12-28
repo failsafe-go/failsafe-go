@@ -249,6 +249,19 @@ func TestPriorityLimiter_RecordsRejectedLevels(t *testing.T) {
 	assert.InDelta(t, midpoint, p.LevelTracker.GetLevel(0.5), float64(span)/10)
 }
 
+// Asserts that checkPermit only records rejected levels, since admitted levels are recorded when acquiring a permit.
+func TestPriorityLimiter_CheckPermitRecordsRejectedLevels(t *testing.T) {
+	p := NewPrioritizer().(*internal.BasePrioritizer[*queueStats])
+	limiter := NewBuilder[any]().WithLimits(1, 1, 1).BuildPrioritized(p).(*priorityLimiter[any])
+	shouldAcquireWithPriority(t, limiter, priority.High) // fill the limiter
+	p.RejectionThresh.Store(200)
+
+	assert.ErrorIs(t, limiter.checkPermit(priority.ContextWithLevel(context.Background(), 100)), ErrExceeded)
+	assert.NoError(t, limiter.checkPermit(priority.ContextWithLevel(context.Background(), 300)))
+
+	assert.Equal(t, 100, p.LevelTracker.GetLevel(1), "only the rejected level should be recorded")
+}
+
 func shouldAcquireWithPriority[R any](t *testing.T, limiter PriorityLimiter[R], priority priority.Priority) Permit {
 	permit, err := limiter.AcquirePermitWithPriority(context.Background(), priority)
 	require.NotNil(t, permit)

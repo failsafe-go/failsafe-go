@@ -13,7 +13,9 @@ import (
 )
 
 type blockingLimiter[R any] interface {
-	canAcquirePermit(ctx context.Context) bool
+	// checkPermit returns ErrExceeded if a permit can't currently be acquired, else nil. This does not acquire a permit, but
+	// prioritized limiters may record the level of a rejected execution.
+	checkPermit(ctx context.Context) error
 
 	AcquirePermit(ctx context.Context) (Permit, error)
 
@@ -38,9 +40,7 @@ func (e *executor[R]) Apply(innerFn func(failsafe.Execution[R]) *common.PolicyRe
 		var permit Permit
 		var err error
 		if exec.Context().Value(policy.CheckOnlyKey) != nil {
-			if !e.canAcquirePermit(exec.Context()) {
-				err = ErrExceeded
-			}
+			err = e.checkPermit(exec.Context())
 		} else if c.maxWaitTime == -1 {
 			permit, err = e.AcquirePermit(exec.Context())
 		} else {

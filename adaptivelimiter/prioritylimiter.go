@@ -188,8 +188,15 @@ func (l *priorityLimiter[R]) enhancedPermit(ctx context.Context, permit Permit) 
 	return permit
 }
 
-func (l *priorityLimiter[R]) canAcquirePermit(ctx context.Context) bool {
-	return l.CanAcquirePermit(ctx)
+// checkPermit only records the levels of executions that are rejected, since executions that pass the check are recorded
+// when they later acquire a permit.
+func (l *priorityLimiter[R]) checkPermit(ctx context.Context) error {
+	level := l.prioritizer.LevelFromContext(ctx)
+	if !l.CanAcquirePermitWithLevel(level) {
+		l.recordLevelWhenOverloaded(level)
+		return ErrExceeded
+	}
+	return nil
 }
 
 func (l *priorityLimiter[R]) configRef() *config[R] {

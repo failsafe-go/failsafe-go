@@ -471,7 +471,7 @@ type adaptiveLimiter[R any] struct {
 	lastMaxInflight       int            // The max inflight requests for the last sampling period
 	medianFilter          util.MovingMedian
 	smoothedRecentRTT     util.MovingAverage
-	baselineRTT           util.MovingAverage              // Tracks baseline execution time
+	baselineRTT           util.MovingAverage     // Tracks baseline execution time
 	nextUpdateTime        time.Time              // Tracks when the limit can next be updated
 	throughputCorrelation util.CorrelationWindow // Tracks the correlation between concurrency and throughput
 	rttCorrelation        util.CorrelationWindow // Tracks the correlation between concurrency and round trip times (RTT)
@@ -740,8 +740,11 @@ func (l *adaptiveLimiter[R]) ToExecutor(_ R) any {
 	return e
 }
 
-func (l *adaptiveLimiter[R]) canAcquirePermit(_ context.Context) bool {
-	return l.CanAcquirePermit()
+func (l *adaptiveLimiter[R]) checkPermit(_ context.Context) error {
+	if !l.CanAcquirePermit() {
+		return ErrExceeded
+	}
+	return nil
 }
 
 func (l *adaptiveLimiter[R]) configRef() *config[R] {
