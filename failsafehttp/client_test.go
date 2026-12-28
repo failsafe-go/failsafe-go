@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/iotest"
@@ -78,10 +79,16 @@ func TestClientRetryPolicyWith429ThenSuccess(t *testing.T) {
 func TestClientRetryPolicyReusesConnections(t *testing.T) {
 	// Given
 	server := testutil.NewFlakyServer(t, 2, 503, 0, "foo")
-	rp := NewRetryPolicyBuilder().WithDelay(0).Build()
+	transport := testutil.NewCloseSignalingTransport(server.Client().Transport)
+	rp := NewRetryPolicyBuilder().
+		WithDelay(0).
+		OnRetry(func(failsafe.ExecutionEvent[*http.Response]) {
+			<-transport.Closed
+		}).
+		Build()
 
 	// When
-	resp, err := NewRoundTripper(server.Client().Transport, rp).RoundTrip(testutil.GetRequest(t, server.URL))
+	resp, err := NewRoundTripper(transport, rp).RoundTrip(testutil.GetRequest(t, server.URL))
 
 	// Then
 	testutil.AssertResponse(t, resp, err, 200, "foo")
@@ -92,17 +99,113 @@ func TestClientRetryPolicyReusesConnections(t *testing.T) {
 func TestClientRetryPolicyReleasesLastResponseWhenExceeded(t *testing.T) {
 	// Given
 	server := testutil.NewFlakyServer(t, 4, 503, 0, "foo")
-	rt := NewRoundTripper(server.Client().Transport, NewRetryPolicyBuilder().WithMaxRetries(1).WithDelay(0).Build())
+	transport := testutil.NewCloseSignalingTransport(server.Client().Transport)
+	rp := NewRetryPolicyBuilder().
+		WithMaxRetries(1).
+		WithDelay(0).
+		OnRetry(func(failsafe.ExecutionEvent[*http.Response]) {
+			<-transport.Closed
+		}).
+		Build()
+	rt := NewRoundTripper(transport, rp)
 
 	// When
 	for range 2 {
 		resp, err := rt.RoundTrip(testutil.GetRequest(t, server.URL))
 		assert.Nil(t, resp)
 		assert.ErrorIs(t, err, retrypolicy.ErrExceeded)
+		<-transport.Closed
 	}
 
 	// Then
 	assert.Equal(t, int32(1), server.Conns.Load())
+}
+
+// Asserts that a stalled drain doesn't block a retry, and that drainTimeout ends it by closing the connection.
+func TestClientRetryPolicyEndsStalledDrain(t *testing.T) {
+	assertUnstalled := func(t *testing.T, policies ...failsafe.Policy[*http.Response]) {
+		// Given a server whose first response sends its headers, then stalls mid-body until the connection is closed
+		var requests atomic.Int32
+		stallEnded := make(chan time.Time, 1)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if requests.Add(1) == 1 {
+				w.WriteHeader(503)
+				w.(http.Flusher).Flush()
+				select {
+				case <-r.Context().Done():
+					stallEnded <- time.Now()
+				case <-time.After(3 * drainTimeout): // lets the server close if the test fails
+				}
+				return
+			}
+			_, _ = io.WriteString(w, "foo")
+		}))
+		defer server.Close()
+
+		// When
+		start := time.Now()
+		resp, err := NewRoundTripper(server.Client().Transport, policies...).RoundTrip(testutil.GetRequest(t, server.URL))
+
+		// Then the request completes without waiting on the stalled drain
+		assert.Less(t, time.Since(start), drainTimeout/2)
+		testutil.AssertResponse(t, resp, err, 200, "foo")
+
+		// Then the stalled drain is ended at drainTimeout
+		select {
+		case ended := <-stallEnded:
+			assert.InDelta(t, drainTimeout, ended.Sub(start), float64(drainTimeout/2))
+		case <-time.After(3 * drainTimeout):
+			t.Fatal("stalled drain was not ended")
+		}
+	}
+
+	t.Run("with no timeouts", func(t *testing.T) {
+		assertUnstalled(t, NewRetryPolicyBuilder().WithDelay(0).Build())
+	})
+
+	t.Run("with a timeout policy", func(t *testing.T) {
+		assertUnstalled(t, NewRetryPolicyBuilder().WithDelay(0).Build(), timeout.New[*http.Response](10*time.Second))
+	})
+}
+
+// Asserts that a discarded body reads as closed right away, and that closing it does not cancel the execution.
+func TestClientRetryPolicyDiscardedBodyIsClosed(t *testing.T) {
+	// Given
+	server := testutil.NewFlakyServer(t, 1, 503, 0, "foo")
+	var readErr error
+	rp := NewRetryPolicyBuilder().
+		WithDelay(0).
+		OnRetry(func(e failsafe.ExecutionEvent[*http.Response]) {
+			_, readErr = e.LastResult().Body.Read(make([]byte, 1))
+			_ = e.LastResult().Body.Close()
+		}).
+		Build()
+
+	// When
+	resp, err := NewRoundTripper(server.Client().Transport, rp).RoundTrip(testutil.GetRequest(t, server.URL))
+
+	// Then
+	assert.ErrorIs(t, readErr, http.ErrBodyReadAfterClose)
+	testutil.AssertResponse(t, resp, err, 200, "foo")
+}
+
+func TestIsDrainable(t *testing.T) {
+	tests := []struct {
+		name     string
+		resp     *http.Response
+		expected bool
+	}{
+		{"unknown length", &http.Response{ProtoMajor: 1, ContentLength: -1}, true},
+		{"empty", &http.Response{ProtoMajor: 1, ContentLength: 0}, true},
+		{"at limit", &http.Response{ProtoMajor: 1, ContentLength: maxDrainBytes}, true},
+		{"over limit", &http.Response{ProtoMajor: 1, ContentLength: maxDrainBytes + 1}, false},
+		{"http2", &http.Response{ProtoMajor: 2, ContentLength: 10}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, isDrainable(tc.resp))
+		})
+	}
 }
 
 // Asserts that the last response is returned with its body intact when retries are exceeded with ReturnLastFailure.
@@ -500,7 +603,7 @@ func TestBodyReaderClosesBody(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			body := &testutil.CloseTracker{Reader: tc.reader, CloseError: tc.closeError}
 
-			_, err := bodyReader(body)
+			_, err := requestBodyReader(body)
 
 			assert.ErrorIs(t, err, tc.expected)
 			assert.Equal(t, 1, body.CloseCalls())
@@ -556,7 +659,7 @@ func TestBodyReader(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			bodyFunc, err := bodyReader(tc.input)
+			bodyFunc, err := requestBodyReader(tc.input)
 			if tc.shouldError {
 				assert.Error(t, err)
 				return

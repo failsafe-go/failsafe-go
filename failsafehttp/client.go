@@ -3,10 +3,12 @@ package failsafehttp
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/internal/util"
@@ -17,7 +19,17 @@ import (
 const (
 	priorityHeaderKey = "X-Failsafe-Priority"
 	levelHeaderKey    = "X-Failsafe-Level"
+
+	// maxDrainBytes is the most that discard reads from a body, similar to the approach used in net/http/client.go.
+	maxDrainBytes = 4096
+
+	// drainTimeout is the most time that a discarded body's drain may take before it's abandoned and the connection is
+	// closed.
+	drainTimeout = time.Second
 )
+
+// errDrainTimeout indicates an error occurred while draining a discarded response.
+var errDrainTimeout = errors.New("failsafehttp: timed out while draining discarded response")
 
 type roundTripper struct {
 	next     http.RoundTripper
@@ -105,7 +117,7 @@ func (r *Request) Do() (*http.Response, error) {
 }
 
 func doRequest(request *http.Request, executor failsafe.Executor[*http.Response], reqFn func(r *http.Request) (*http.Response, error)) (resp *http.Response, e error) {
-	bodyFunc, err := bodyReader(request.Body)
+	bodyFunc, err := requestBodyReader(request.Body)
 	if err != nil {
 		return nil, err
 	}
@@ -130,16 +142,14 @@ func doRequest(request *http.Request, executor failsafe.Executor[*http.Response]
 	}
 
 	return executor.GetWithExecution(func(exec failsafe.Execution[*http.Response]) (r *http.Response, e error) {
-		// Merge the latest execution context into the request for each attempt
-		ctxInner, cancelInner := util.MergeContexts(request.Context(), exec.Context())
+		// Merge the latest execution context into the request for each attempt. The attempt's context is always
+		// cancellable, so that the drain of a discarded body can be bounded.
+		ctxInner, cancelInner := util.MergeContextsCancellable(request.Context(), exec.Context())
 		defer func() {
 			// Calls cancelInner if a bodyWithCancel is not returned
 			cancelOnNoResponse(r, cancelInner)
 		}()
-		req := request
-		if ctxInner != req.Context() {
-			req = req.WithContext(ctxInner)
-		}
+		req := request.WithContext(ctxInner)
 
 		// Get new body for each attempt
 		if bodyFunc != nil {
@@ -162,6 +172,7 @@ func doRequest(request *http.Request, executor failsafe.Executor[*http.Response]
 		// Wrap the response body to cancel both contexts when the body is closed, and to release it if it's discarded
 		body := &bodyWithCancel{
 			ReadCloser:  r.Body,
+			drainable:   isDrainable(r),
 			cancelOuter: cancelOuter,
 			cancelInner: cancelInner,
 		}
@@ -174,39 +185,8 @@ func doRequest(request *http.Request, executor failsafe.Executor[*http.Response]
 	})
 }
 
-// maxDrainBytes is the most that discard reads from a body, which matches go-retryablehttp.
-const maxDrainBytes = 4096
-
-// bodyWithCancel wraps a response body and calls the cancel functions when the body is closed.
-type bodyWithCancel struct {
-	io.ReadCloser
-	cancelOuter func(error)
-	cancelInner func(error)
-	cancelFn    func()
-}
-
-func (b *bodyWithCancel) Close() error {
-	defer func() {
-		b.cancelOuter(nil)
-		b.cancelInner(nil)
-		if b.cancelFn != nil {
-			b.cancelFn()
-		}
-	}()
-	return b.ReadCloser.Close()
-}
-
-// discard releases a response that a policy is not returning to the caller, such as one that will be retried. It reads a
-// limited amount of the body so that the connection can be reused, then closes it. Unlike Close, it leaves the outer
-// context and cancelFn alone, since the execution is still in progress.
-func (b *bodyWithCancel) discard() {
-	_, _ = io.Copy(io.Discard, io.LimitReader(b.ReadCloser, maxDrainBytes))
-	_ = b.ReadCloser.Close()
-	b.cancelInner(nil)
-}
-
-// bodyReader returns a function that can repeatedly read the untypedBody of an http.Request.
-func bodyReader(untypedBody any) (func() (io.Reader, error), error) {
+// requestBodyReader returns a function that can repeatedly read the untypedBody of an http.Request.
+func requestBodyReader(untypedBody any) (func() (io.Reader, error), error) {
 	switch body := untypedBody.(type) {
 	case nil:
 		return nil, nil
@@ -251,3 +231,64 @@ func bodyReader(untypedBody any) (func() (io.Reader, error), error) {
 		return nil, fmt.Errorf("unsupported body type %T", untypedBody)
 	}
 }
+
+// bodyWithCancel wraps a response body and calls the cancel functions when the body is closed.
+type bodyWithCancel struct {
+	io.ReadCloser
+	drainable   bool
+	cancelOuter func(error)
+	cancelInner func(error)
+	cancelFn    func()
+	discarded   bool
+}
+
+// Close closes the body and cancels its contexts.
+func (b *bodyWithCancel) Close() error {
+	if b.discarded {
+		return nil
+	}
+	defer func() {
+		b.cancelOuter(nil)
+		b.cancelInner(nil)
+		if b.cancelFn != nil {
+			b.cancelFn()
+		}
+	}()
+	return b.ReadCloser.Close()
+}
+
+// discard releases a response that a policy won't return, without blocking. The body reads as closed right away, and is
+// drained and closed in the background, for up to drainTimeout. Unlike Close, it leaves the outer context and cancelFn
+// alone, since the execution is still in progress.
+func (b *bodyWithCancel) discard() {
+	if b.discarded {
+		return
+	}
+	b.discarded = true
+	body := b.ReadCloser
+	b.ReadCloser = discardedBody{}
+
+	go func() {
+		if b.drainable {
+			timer := time.AfterFunc(drainTimeout, func() {
+				b.cancelInner(errDrainTimeout)
+			})
+			_, _ = io.Copy(io.Discard, io.LimitReader(body, maxDrainBytes))
+			timer.Stop()
+		}
+		_ = body.Close()
+		b.cancelInner(nil)
+	}()
+}
+
+// isDrainable returns whether draining a discarded response's body could allow its connection to be reused. HTTP/2
+// connections survive a body being closed early, and bodies longer than maxDrainBytes can't be drained to EOF.
+func isDrainable(r *http.Response) bool {
+	return r.ProtoMajor < 2 && r.ContentLength <= maxDrainBytes
+}
+
+// discardedBody is the body of a discarded response, which reads as closed.
+type discardedBody struct{}
+
+func (discardedBody) Read([]byte) (int, error) { return 0, http.ErrBodyReadAfterClose }
+func (discardedBody) Close() error             { return nil }

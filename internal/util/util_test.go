@@ -193,6 +193,18 @@ func TestMergeContexts(t *testing.T) {
 		assert.Equal(t, earlier, deadline)
 	})
 
+	t.Run("returns the other context with a no-op cancel when there's nothing to merge", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		for _, merge := range [][2]context.Context{{ctx, ctx}, {context.Background(), ctx}, {ctx, context.Background()}} {
+			merged, mergedCancel := MergeContexts(merge[0], merge[1])
+			mergedCancel(nil)
+			assert.Same(t, ctx, merged)
+			assert.NoError(t, merged.Err())
+		}
+	})
+
 	t.Run("stops watcher goroutine when canceled", func(t *testing.T) {
 		ctx1, cancel1 := context.WithCancel(context.Background())
 		defer cancel1()
@@ -207,11 +219,27 @@ func TestMergeContexts(t *testing.T) {
 	})
 }
 
-// countMergeWatchers returns the number of goroutines started by MergeContexts.
+// Asserts that when there's nothing to merge, a cancellable child of the other context is returned, which can be
+// canceled without canceling the other context.
+func TestMergeContextsCancellable(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cause := errors.New("cause")
+
+	for _, merge := range [][2]context.Context{{ctx, ctx}, {context.Background(), ctx}, {ctx, context.Background()}} {
+		merged, mergedCancel := MergeContextsCancellable(merge[0], merge[1])
+		assert.NotSame(t, ctx, merged)
+		mergedCancel(cause)
+		assert.ErrorIs(t, context.Cause(merged), cause)
+		assert.NoError(t, ctx.Err())
+	}
+}
+
+// countMergeWatchers returns the number of goroutines started by mergeContexts.
 func countMergeWatchers() int {
 	var stacks bytes.Buffer
 	_ = pprof.Lookup("goroutine").WriteTo(&stacks, 2)
-	return strings.Count(stacks.String(), "util.MergeContexts.func1(")
+	return strings.Count(stacks.String(), "util.mergeContexts.func")
 }
 
 func TestAppliesToAny(t *testing.T) {

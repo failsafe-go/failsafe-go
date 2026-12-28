@@ -68,19 +68,38 @@ func errorAs(err error, targetType reflect.Type) bool {
 	}
 }
 
-// MergeContexts returns a context that is canceled when either ctx1 or ctx2 are Done.
+// MergeContexts returns a context that is canceled when either ctx1 or ctx2 are Done. When there's nothing to merge,
+// because the contexts are the same or one is Background, the other context is returned with a no-op cancel func.
 func MergeContexts(ctx1, ctx2 context.Context) (context.Context, context.CancelCauseFunc) {
+	return mergeContexts(ctx1, ctx2, false)
+}
+
+// MergeContextsCancellable is like MergeContexts, but the returned cancel func always cancels the returned context.
+// When there's nothing to merge, a child of the other context is returned rather than the context itself.
+func MergeContextsCancellable(ctx1, ctx2 context.Context) (context.Context, context.CancelCauseFunc) {
+	return mergeContexts(ctx1, ctx2, true)
+}
+
+// mergeContexts merges ctx1 and ctx2. When there's nothing to merge, it returns a cancellable child of the other context
+// if cancellable is true, else the other context itself with a no-op cancel func.
+func mergeContexts(ctx1, ctx2 context.Context, cancellable bool) (context.Context, context.CancelCauseFunc) {
+	resultFn := func(ctx context.Context) (context.Context, context.CancelCauseFunc) {
+		if cancellable {
+			return context.WithCancelCause(ctx)
+		}
+		return ctx, noop
+	}
 	if ctx1 == ctx2 {
-		return ctx1, noop
+		return resultFn(ctx1)
 	}
 	bgContext := context.Background()
 	if ctx1 == bgContext {
-		return ctx2, noop
+		return resultFn(ctx2)
 	}
 	if ctx2 == bgContext {
-		return ctx1, noop
+		return resultFn(ctx1)
 	}
-	ctx, cancel := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithCancelCause(bgContext)
 	merged := &mergedContext{
 		Context: ctx,
 		ctx1:    ctx1,

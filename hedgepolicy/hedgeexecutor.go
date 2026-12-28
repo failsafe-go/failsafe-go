@@ -141,7 +141,7 @@ func (r *execResult[R]) discard() {
 	}
 }
 
-// discardRemaining discards the results of the remaining executions once they complete, without waiting for them.
+// discardRemaining waits on remaining results to arrive then discards them.
 func discardRemaining[R any](resultChan <-chan *execResult[R], remaining int) {
 	if remaining > 0 {
 		go func() {

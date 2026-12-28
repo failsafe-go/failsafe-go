@@ -133,6 +133,39 @@ func (m *MockTransport) AssertClosed(t *testing.T, expected ...bool) {
 	}, time.Second, 10*time.Millisecond)
 }
 
+// CloseSignalingTransport wraps a transport and sends on Closed each time a response body is closed. Since net/http
+// returns a connection to its pool before a body read sees EOF, receiving from Closed after a body is drained and closed
+// means its connection is available for reuse.
+type CloseSignalingTransport struct {
+	next   http.RoundTripper
+	Closed chan struct{}
+}
+
+// NewCloseSignalingTransport returns a CloseSignalingTransport that wraps next. Closed is buffered, so that closing a
+// body doesn't block when nothing is receiving.
+func NewCloseSignalingTransport(next http.RoundTripper) *CloseSignalingTransport {
+	return &CloseSignalingTransport{next: next, Closed: make(chan struct{}, 16)}
+}
+
+func (t *CloseSignalingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	if resp != nil {
+		resp.Body = &closeSignalingBody{ReadCloser: resp.Body, closed: t.Closed}
+	}
+	return resp, err
+}
+
+type closeSignalingBody struct {
+	io.ReadCloser
+	closed chan<- struct{}
+}
+
+func (b *closeSignalingBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.closed <- struct{}{}
+	return err
+}
+
 // CloseTracker is a body that counts how many times it was closed, and optionally returns an error when closed.
 type CloseTracker struct {
 	io.Reader
