@@ -14,6 +14,9 @@ import (
 // limiter and its queue start to become full, it uses a Prioritizer to determine which priority levels should be
 // rejected, allowing higher-priority executions to proceed while shedding lower-priority load.
 //
+// When a Prioritizer is shared by multiple limiters, the rejection threshold is based on the most overloaded limiter, and
+// is only used by limiters that are full. Limiters with spare capacity are not affected by others being overloaded.
+//
 // R is the execution result type. This type is concurrency safe.
 type PriorityLimiter[R any] interface {
 	failsafe.ResultAgnosticPolicy[R]
@@ -22,8 +25,8 @@ type PriorityLimiter[R any] interface {
 	// AcquirePermit attempts to acquire a permit for an execution at the priority or level contained in the context,
 	// waiting until one is available or the execution is canceled. Returns [context.Canceled] if the ctx is canceled. A
 	// priority must be stored in the context using the PriorityKey, else a level must be stored in the context using the
-	// LevelKey. The priority or level must be greater than the current rejection threshold for admission. Levels must be
-	// between 0 and 499.
+	// LevelKey. If the limiter is full, levels below the current rejection threshold are rejected with ErrExceeded.
+	// Levels must be between 0 and 499.
 	//
 	// Example usage:
 	//   ctx := priority.ContextWithPriority(context.Background(), priority.High)
@@ -33,18 +36,19 @@ type PriorityLimiter[R any] interface {
 	// AcquirePermitWithMaxWait attempts to acquire a permit for an execution at the priority or level contained in the
 	// context, waiting until one is available, the execution is canceled, or the maxWaitTime is exceeded. Returns
 	// [context.Canceled] if the ctx is canceled. A priority must be stored in the context using the PriorityKey, else a
-	// level must be stored in the context using the LevelKey. The priority or level must be greater than the current
-	// rejection threshold for admission. Levels must be between 0 and 499.
+	// level must be stored in the context using the LevelKey. If the limiter is full, levels below the current
+	// rejection threshold are rejected with ErrExceeded. Levels must be between 0 and 499.
 	AcquirePermitWithMaxWait(ctx context.Context, maxWaitTime time.Duration) (Permit, error)
 
 	// AcquirePermitWithPriority attempts to acquire a permit for a execution at the given priority, waiting until one is
-	// available or the execution is canceled. Returns [context.Canceled] if the ctx is canceled. The execution priority must
-	// be greater than the current rejection threshold for admission.
+	// available or the execution is canceled. Returns [context.Canceled] if the ctx is canceled. If the limiter is
+	// full, priorities whose level is below the current rejection threshold are rejected with ErrExceeded.
 	AcquirePermitWithPriority(ctx context.Context, priority priority.Priority) (Permit, error)
 
 	// AcquirePermitWithLevel attempts to acquire a permit for a execution at the given priority level, waiting until one is
-	// available or the execution is canceled. Returns [context.Canceled] if the ctx is canceled. The execution priority level
-	// must be greater than the current rejection threshold for admission, and the level must be between 0 and 499.
+	// available or the execution is canceled. Returns [context.Canceled] if the ctx is canceled. If the limiter is
+	// full, levels below the current rejection threshold are rejected with ErrExceeded. The level must be between 0
+	// and 499.
 	AcquirePermitWithLevel(ctx context.Context, level int) (Permit, error)
 
 	// CanAcquirePermit returns whether it's currently possible to acquire a permit for the priority or level contained in
@@ -144,19 +148,15 @@ func (l *priorityLimiter[R]) CanAcquirePermitWithPriority(ctx context.Context, p
 }
 
 func (l *priorityLimiter[R]) CanAcquirePermitWithLevel(level int) bool {
-	// When this is the only limiter being used by the prioritizer, we can reject based on the limiter's capacity rather
-	// than wait for the next prioritizer calibration.
-	if l.prioritizer.RegisteredPolicies() == 1 {
-		// Return immediately if the limiter has capacity
-		if l.adaptiveLimiter.CanAcquirePermit() {
-			return true
-		}
+	// Return immediately if the limiter has capacity, even if the prioritizer is rejecting for some other limiter
+	if l.adaptiveLimiter.CanAcquirePermit() {
+		return true
+	}
 
-		// Check the limiter's max capacity
-		maxQueue := int(float64(l.Limit()) * l.maxRejectionFactor)
-		if l.Queued() >= maxQueue {
-			return false
-		}
+	// Reject if we're beyond the queue's max capacity
+	maxQueue := int(float64(l.Limit()) * l.maxRejectionFactor)
+	if l.Queued() >= maxQueue {
+		return false
 	}
 
 	return level >= l.prioritizer.RejectionThreshold()

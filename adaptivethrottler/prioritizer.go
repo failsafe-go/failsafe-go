@@ -13,16 +13,13 @@ func NewPrioritizer() priority.Prioritizer {
 // NewPrioritizerBuilder returns a new PrioritizerBuilder.
 func NewPrioritizerBuilder() priority.PrioritizerBuilder {
 	return &internal.BasePrioritizerConfig[*throttlerStats]{
-		Strategy: &throttlerRejectionStrategy{},
+		RejectionStats: weightedAverage,
 	}
 }
 
-// Implements priority.RejectionStrategy.
-type throttlerRejectionStrategy struct{}
-
-// CombineStats combines throttler stats using a weighted rejection rate, where weights are based on the number of
+// weightedAverage combines throttler stats using a weighted rejection rate, where weights are based on the number of
 // executions, to determine a weighted average rejection rate.
-func (s *throttlerRejectionStrategy) CombineStats(statsFuncs []func() *throttlerStats) *throttlerStats {
+func weightedAverage(statsFuncs []func() *throttlerStats) *throttlerStats {
 	if len(statsFuncs) == 0 {
 		return &throttlerStats{}
 	}

@@ -1,7 +1,8 @@
-## Unreleased
+## 0.9.10
 
 ### Bug Fixes
 
+- Fixed #156 - `AdaptiveLimiter`s that share a `Prioritizer` no longer reject executions while they have spare capacity. The rejection threshold is now based on the most overloaded limiter, rather than the sum of all limiters, and each limiter's max queue size is now enforced.
 - Fixed #157 - Discarding a response no longer blocks the policy. Previously, a server that stalled mid-body could block a `RetryPolicy` before its retry. `failsafehttp` now drains discarded bodies in the background, for up to 1 second. Thanks to @nicdumz for the report.
 
 ## 0.9.9
