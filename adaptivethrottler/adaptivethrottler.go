@@ -73,9 +73,9 @@ type Builder[R any] interface {
 	Build() AdaptiveThrottler[R]
 
 	// BuildPrioritized returns a new PrioritizedThrottler using the builder's configuration. This prioritizes rejections of
-	// executions when throttling occurs. Rejections are performed using the Prioritizer, which sets a rejection threshold
-	// based on all the throttlers being used by the Prioritizer. The Prioritizer can and should be shared across all
-	// throttler instances that need to coordinate prioritization.
+	// executions when throttling occurs. Each time the Prioritizer is calibrated, the throttler sets a rejection threshold
+	// based on its own failure rate and the levels of recent executions. A Prioritizer can be shared by throttlers that
+	// handle a similar mix of priorities. See NewPrioritizer for details.
 	//
 	// Prioritized rejection is disabled by default, which means no executions will block when the throttler is full.
 	BuildPrioritized(prioritizer priority.Prioritizer) PriorityThrottler[R]
@@ -166,6 +166,7 @@ func (c *config[R]) BuildPrioritized(p priority.Prioritizer) PriorityThrottler[R
 		prioritizer:       p.(*internal.BasePrioritizer[*throttlerStats]),
 	}
 	throttler.prioritizer.Register(throttler.getThrottlerStats)
+	throttler.prioritizer.OnCalibrate(throttler.calibrate)
 	return throttler
 }
 
@@ -184,12 +185,7 @@ func (t *adaptiveThrottler[R]) AcquirePermit() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	t.rejectionRate = computeRejectionRate(
-		float64(t.ExecutionCount()),
-		float64(t.SuccessCount()),
-		t.successRateThreshold,
-		t.maxRejectionRate,
-		t.executionThreshold)
+	t.rejectionRate = t.computeRejectionRate()
 
 	// Check for successful acquisition
 	if t.rejectionRate == 0 {
@@ -256,6 +252,16 @@ func (t *adaptiveThrottler[R]) ToExecutor(_ R) any {
 	}
 	ate.Executor = ate
 	return ate
+}
+
+// Requires external locking.
+func (t *adaptiveThrottler[R]) computeRejectionRate() float64 {
+	return computeRejectionRate(
+		float64(t.ExecutionCount()),
+		float64(t.SuccessCount()),
+		t.successRateThreshold,
+		t.maxRejectionRate,
+		t.executionThreshold)
 }
 
 // Computes a rejection rate as described in the SRE book: https://sre.google/sre-book/handling-overload/#client-side-throttling-a7sYUg

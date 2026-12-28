@@ -85,14 +85,12 @@ func TestPriorityThrottler(t *testing.T) {
 
 	t.Run("should acquire permit when priority is above rejection threshold", func(t *testing.T) {
 		// Given
-		p := adaptivethrottler.NewPrioritizer()
-		rejectionThreshold := testutil.GetPrioritizerRejectionThreshold(p)
 		throttler := adaptivethrottler.NewBuilder[string]().
 			WithFailureRateThreshold(0.1, 1, time.Minute).
 			WithMaxRejectionRate(1.0).
-			BuildPrioritized(p)
+			BuildPrioritized(adaptivethrottler.NewPrioritizer())
 		recordPriorityFailures(throttler, 50)
-		rejectionThreshold.Store(200)
+		testutil.GetRejectionThreshold(throttler).Store(200)
 		ctx := priority.High.AddTo(context.Background())
 
 		// When / Then
@@ -105,14 +103,12 @@ func TestPriorityThrottler(t *testing.T) {
 
 	t.Run("should not acquire permit when priority is below rejection threshold", func(t *testing.T) {
 		// Given
-		p := adaptivethrottler.NewPrioritizer()
-		rejectionThreshold := testutil.GetPrioritizerRejectionThreshold(p)
 		throttler := adaptivethrottler.NewBuilder[string]().
 			WithFailureRateThreshold(0.1, 1, time.Minute).
 			WithMaxRejectionRate(1.0).
-			BuildPrioritized(p)
+			BuildPrioritized(adaptivethrottler.NewPrioritizer())
 		recordPriorityFailures(throttler, 50)
-		rejectionThreshold.Store(200)
+		testutil.GetRejectionThreshold(throttler).Store(200)
 		ctx := priority.Low.AddTo(context.Background())
 
 		// Should record as a failure

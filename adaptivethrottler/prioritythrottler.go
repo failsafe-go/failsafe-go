@@ -3,6 +3,7 @@ package adaptivethrottler
 import (
 	"context"
 	"math/rand/v2"
+	"sync/atomic"
 
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/internal"
@@ -12,7 +13,8 @@ import (
 
 // PriorityThrottler is an adaptive throttler that throttles load probabalistically based on recent failures. When
 // throttling is needed, it uses a Prioritizer to determine which priority levels should be rejected, allowing
-// higher-priority executions to proceed while shedding lower-priority load.
+// higher-priority executions to proceed while shedding lower-priority load. Throttlers that share a Prioritizer each
+// reject executions based on their own failure rate.
 //
 // R is the execution result type. This type is concurrency safe.
 type PriorityThrottler[R any] interface {
@@ -72,6 +74,9 @@ type PriorityThrottler[R any] interface {
 type priorityThrottler[R any] struct {
 	*adaptiveThrottler[R]
 	prioritizer *internal.BasePrioritizer[*throttlerStats]
+
+	// Mutable state
+	RejectionThresh atomic.Int32
 }
 
 func (*priorityThrottler[R]) ResultAgnostic() {}
@@ -94,8 +99,8 @@ func (t *priorityThrottler[R]) AcquirePermitWithLevel(level int) error {
 	// with it, which sheds more than the rejection rate asks and persists after the backend recovers.
 	t.prioritizer.LevelTracker.RecordLevel(level)
 
-	// Try to acquire through prioritizer
-	if level >= t.prioritizer.RejectionThreshold() {
+	// Admit levels that meet the throttler's rejection threshold
+	if level >= int(t.RejectionThresh.Load()) {
 		return nil
 	}
 
@@ -120,10 +125,6 @@ func (t *priorityThrottler[R]) TryAcquirePermitWithLevel(level int) bool {
 	return t.AcquirePermitWithLevel(level) == nil
 }
 
-func (t *priorityThrottler[R]) RejectionRate() float64 {
-	return t.prioritizer.RejectionRate()
-}
-
 func (t *priorityThrottler[R]) ToExecutor(_ R) any {
 	pte := &priorityExecutor[R]{
 		BaseExecutor: policy.BaseExecutor[R]{
@@ -137,13 +138,11 @@ func (t *priorityThrottler[R]) ToExecutor(_ R) any {
 
 // Implements Stats for throttler statistics.
 type throttlerStats struct {
-	executions       float64
-	rejectionRate    float64
-	maxRejectionRate float64
+	rejectionRate float64
 }
 
 func (s *throttlerStats) ComputeRejectionRate() float64 {
-	return min(s.rejectionRate, s.maxRejectionRate)
+	return s.rejectionRate
 }
 
 func (s *throttlerStats) DebugLogArgs() []any {
@@ -153,15 +152,16 @@ func (s *throttlerStats) DebugLogArgs() []any {
 func (t *priorityThrottler[R]) getThrottlerStats() *throttlerStats {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return &throttlerStats{
-		executions: float64(t.ExecutionCount()),
-		rejectionRate: computeRejectionRate(
-			float64(t.ExecutionCount()),
-			float64(t.SuccessCount()),
-			t.successRateThreshold,
-			t.maxRejectionRate,
-			t.executionThreshold,
-		),
-		maxRejectionRate: t.maxRejectionRate,
-	}
+	return &throttlerStats{rejectionRate: t.computeRejectionRate()}
+}
+
+// calibrate sets the throttler's rejection rate and threshold based on its own recent executions, so that failures for
+// other throttlers that share the prioritizer do not cause this throttler to reject executions.
+func (t *priorityThrottler[R]) calibrate() {
+	t.mu.Lock()
+	t.rejectionRate = t.computeRejectionRate()
+	rejectionRate := t.rejectionRate
+	t.mu.Unlock()
+
+	t.RejectionThresh.Store(int32(t.prioritizer.ThresholdForRate(rejectionRate)))
 }

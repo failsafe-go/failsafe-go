@@ -17,11 +17,10 @@ func TestPriorityThrottler_AcquirePermitWithPriority(t *testing.T) {
 		assert.NoError(t, err)
 	})
 
-	t.Run("above prioritizer rejection threshold", func(t *testing.T) {
+	t.Run("above rejection threshold", func(t *testing.T) {
 		// Given
-		p := NewPrioritizer().(*internal.BasePrioritizer[*throttlerStats])
-		throttler := NewBuilder[any]().BuildPrioritized(p)
-		p.RejectionThresh.Store(200)
+		throttler := NewBuilder[any]().BuildPrioritized(NewPrioritizer()).(*priorityThrottler[any])
+		throttler.RejectionThresh.Store(200)
 
 		// When
 		err := throttler.AcquirePermitWithPriority(priority.High)
@@ -30,11 +29,10 @@ func TestPriorityThrottler_AcquirePermitWithPriority(t *testing.T) {
 		assert.NoError(t, err)
 	})
 
-	t.Run("below prioritizer rejection threshold", func(t *testing.T) {
+	t.Run("below rejection threshold", func(t *testing.T) {
 		// Given
-		p := NewPrioritizer().(*internal.BasePrioritizer[*throttlerStats])
-		throttler := NewBuilder[any]().WithMaxRejectionRate(1).BuildPrioritized(p)
-		p.RejectionThresh.Store(200)
+		throttler := NewBuilder[any]().WithMaxRejectionRate(1).BuildPrioritized(NewPrioritizer()).(*priorityThrottler[any])
+		throttler.RejectionThresh.Store(200)
 
 		// When
 		err := throttler.AcquirePermitWithPriority(priority.Low)
@@ -49,11 +47,11 @@ func TestPriorityThrottler_AcquirePermitWithPriority(t *testing.T) {
 func TestPriorityThrottler_RecordsRejectedLevels(t *testing.T) {
 	// Given a throttler shedding most of the offered traffic below the midpoint of the Medium range
 	p := NewPrioritizer().(*internal.BasePrioritizer[*throttlerStats])
-	throttler := NewBuilder[any]().BuildPrioritized(p)
+	throttler := NewBuilder[any]().BuildPrioritized(p).(*priorityThrottler[any])
 	minLevel, maxLevel := priority.Medium.MinLevel(), priority.Medium.MaxLevel()
 	span := maxLevel - minLevel
 	midpoint := minLevel + span/2
-	p.RejectionThresh.Store(int32(midpoint))
+	throttler.RejectionThresh.Store(int32(midpoint))
 
 	// When levels are offered evenly across the range, repeatedly
 	for i := range 2000 {
@@ -68,9 +66,8 @@ func TestPriorityThrottler_RecordsRejectedLevels(t *testing.T) {
 // reaches the backend fits the failure rate threshold.
 func TestPriorityThrottler_RecordsRejectionsAsExecutions(t *testing.T) {
 	// Given a throttler rejecting most requests
-	p := NewPrioritizer().(*internal.BasePrioritizer[*throttlerStats])
-	throttler := NewBuilder[any]().BuildPrioritized(p).(*priorityThrottler[any])
-	p.RejectionThresh.Store(int32(priority.Medium.MaxLevel()))
+	throttler := NewBuilder[any]().BuildPrioritized(NewPrioritizer()).(*priorityThrottler[any])
+	throttler.RejectionThresh.Store(int32(priority.Medium.MaxLevel()))
 
 	// When requests are offered
 	rejected := 0

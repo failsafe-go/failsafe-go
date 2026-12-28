@@ -2,130 +2,39 @@ package adaptivethrottler
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
 
-func TestWeightedAverage(t *testing.T) {
-	t.Run("with empty stats", func(t *testing.T) {
-		result := weightedAverage([]func() *throttlerStats{})
-
-		assert.Equal(t, 0.0, result.executions)
-		assert.Equal(t, 0.0, result.rejectionRate)
-		assert.Equal(t, 0.0, result.maxRejectionRate)
-	})
-
-	t.Run("with single throttler", func(t *testing.T) {
-		statsFuncs := []func() *throttlerStats{
-			func() *throttlerStats {
-				return &throttlerStats{
-					executions:       100,
-					rejectionRate:    0.2,
-					maxRejectionRate: 0.8,
-				}
-			},
+// Asserts that throttlers sharing a prioritizer each reject executions based on their own failures.
+func TestPrioritizer_SharedByThrottlers(t *testing.T) {
+	// Given a failing and a healthy throttler that have seen the same levels
+	p := NewPrioritizer()
+	builder := NewBuilder[any]().WithFailureRateThreshold(.1, 10, time.Minute).WithMaxRejectionRate(1)
+	failing := builder.BuildPrioritized(p)
+	healthy := builder.BuildPrioritized(p)
+	for level := range 500 {
+		assert.True(t, failing.TryAcquirePermitWithLevel(level))
+		assert.True(t, healthy.TryAcquirePermitWithLevel(level))
+		if level%2 == 0 {
+			failing.RecordFailure()
+		} else {
+			failing.RecordSuccess()
 		}
+		healthy.RecordSuccess()
+	}
 
-		result := weightedAverage(statsFuncs)
+	// When
+	p.Calibrate()
 
-		assert.Equal(t, 100.0, result.executions)
-		assert.Equal(t, 0.2, result.rejectionRate)
-		assert.Equal(t, 0.8, result.maxRejectionRate)
-	})
+	// Then only the failing throttler should reject low priorities
+	assert.False(t, failing.TryAcquirePermitWithLevel(100))
+	assert.True(t, failing.TryAcquirePermitWithLevel(400))
+	assert.True(t, healthy.TryAcquirePermitWithLevel(100))
 
-	t.Run("with two throttlers with equal executions", func(t *testing.T) {
-		statsFuncs := []func() *throttlerStats{
-			func() *throttlerStats {
-				return &throttlerStats{
-					executions:       100,
-					rejectionRate:    0.2,
-					maxRejectionRate: 0.8,
-				}
-			},
-			func() *throttlerStats {
-				return &throttlerStats{
-					executions:       100,
-					rejectionRate:    0.4,
-					maxRejectionRate: 0.9,
-				}
-			},
-		}
-
-		result := weightedAverage(statsFuncs)
-
-		assert.Equal(t, 200.0, result.executions)
-		assert.Equal(t, 0.3, result.rejectionRate)
-		assert.Equal(t, 0.8, result.maxRejectionRate)
-	})
-
-	t.Run("with two throttlers with different execution volumes", func(t *testing.T) {
-		statsFuncs := []func() *throttlerStats{
-			func() *throttlerStats {
-				return &throttlerStats{
-					executions:       150.0,
-					rejectionRate:    0.6,
-					maxRejectionRate: 0.9,
-				}
-			},
-			func() *throttlerStats {
-				return &throttlerStats{
-					executions:       50.0,
-					rejectionRate:    0.1,
-					maxRejectionRate: 0.8,
-				}
-			},
-		}
-
-		result := weightedAverage(statsFuncs)
-
-		assert.Equal(t, 200.0, result.executions)
-		assert.Equal(t, 0.475, result.rejectionRate)
-		assert.Equal(t, 0.8, result.maxRejectionRate)
-	})
-
-	t.Run("with a throttler with zero executions", func(t *testing.T) {
-		statsFuncs := []func() *throttlerStats{
-			func() *throttlerStats {
-				return &throttlerStats{
-					executions:       100.0,
-					rejectionRate:    0.3,
-					maxRejectionRate: 0.9,
-				}
-			},
-			func() *throttlerStats {
-				return &throttlerStats{
-					executions:       0.0,
-					rejectionRate:    0.8,
-					maxRejectionRate: 0.7,
-				}
-			},
-		}
-
-		result := weightedAverage(statsFuncs)
-
-		assert.Equal(t, 100.0, result.executions)
-		assert.Equal(t, 0.3, result.rejectionRate)
-		assert.Equal(t, 0.7, result.maxRejectionRate)
-	})
-
-	t.Run("with nil stats are ignored", func(t *testing.T) {
-		statsFuncs := []func() *throttlerStats{
-			func() *throttlerStats {
-				return nil
-			},
-			func() *throttlerStats {
-				return &throttlerStats{
-					executions:       100.0,
-					rejectionRate:    0.4,
-					maxRejectionRate: 0.9,
-				}
-			},
-		}
-
-		result := weightedAverage(statsFuncs)
-
-		assert.Equal(t, 100.0, result.executions)
-		assert.Equal(t, 0.4, result.rejectionRate)
-		assert.Equal(t, 0.9, result.maxRejectionRate)
-	})
+	// And the prioritizer should report the highest rejection rate
+	assert.Positive(t, failing.RejectionRate())
+	assert.Zero(t, healthy.RejectionRate())
+	assert.Equal(t, failing.RejectionRate(), p.RejectionRate())
 }

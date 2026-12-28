@@ -108,8 +108,9 @@ func MillisToNanos(millis int) int64 {
 	return (time.Duration(millis) * time.Millisecond).Nanoseconds()
 }
 
-func GetPrioritizerRejectionThreshold(prioritizer any) *atomic.Int32 {
-	val := reflect.ValueOf(prioritizer).Elem()
+// GetRejectionThreshold returns the rejection threshold for a prioritizer or a priority throttler.
+func GetRejectionThreshold(value any) *atomic.Int32 {
+	val := reflect.ValueOf(value).Elem()
 	field := val.FieldByName("RejectionThresh")
 	if !field.IsValid() {
 		panic("Failed to reflect RejectionThresh")
