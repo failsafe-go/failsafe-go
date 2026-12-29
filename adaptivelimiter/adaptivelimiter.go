@@ -757,6 +757,8 @@ func (l *adaptiveLimiter[R]) configRef() *config[R] {
 	return &l.config
 }
 
+var _ PriorityPermit = &recordingPermit[any]{}
+
 type recordingPermit[R any] struct {
 	clock           util.Clock
 	limiter         *adaptiveLimiter[R]

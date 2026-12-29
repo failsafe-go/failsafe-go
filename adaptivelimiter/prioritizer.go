@@ -30,8 +30,9 @@ func NewPrioritizerBuilder() PrioritizerBuilder {
 type PrioritizerBuilder interface {
 	priority.PrioritizerBuilder
 
-	// WithUsageTracker configures a usage tracker to use with the prioritizer. The usage tracker tracks usage as total
-	// execution duration, to enforce fairness when rejecting executions.
+	// WithUsageTracker configures a usage tracker to use with the prioritizer. The usage tracker tracks per-user
+	// usage, to enforce fairness when rejecting executions. By default, a permit's usage is its execution duration in
+	// nanoseconds, but usage can be any measure of resource consumption when recorded via PriorityPermit.RecordUsage.
 	WithUsageTracker(usageTracker priority.UsageTracker) PrioritizerBuilder
 }
 

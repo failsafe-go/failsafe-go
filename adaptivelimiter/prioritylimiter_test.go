@@ -70,6 +70,24 @@ func TestPriorityLimiter_AcquirePermitWithPriority(t *testing.T) {
 	})
 }
 
+func TestPriorityLimiter_RecordUsage(t *testing.T) {
+	tracker := priority.NewUsageTracker(time.Minute, 10)
+	p := NewPrioritizerBuilder().WithUsageTracker(tracker).Build()
+	limiter := NewBuilder[any]().BuildPrioritized(p)
+
+	ctx := priority.ContextWithUser(context.Background(), "user1")
+	permit, err := limiter.AcquirePermit(ctx)
+	assert.NoError(t, err)
+
+	priorityPermit, ok := permit.(PriorityPermit)
+	assert.True(t, ok)
+	priorityPermit.RecordUsage("user1", 123)
+
+	usage, ok := tracker.GetUsage("user1")
+	assert.True(t, ok)
+	assert.Equal(t, int64(123), usage)
+}
+
 func TestPriorityLimiter_CanAcquirePermit(t *testing.T) {
 	t.Run("with usage tracker", func(t *testing.T) {
 		// Given

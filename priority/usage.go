@@ -34,9 +34,13 @@ func UserFromContext(ctx context.Context) string {
 	return ""
 }
 
-// UsageTracker tracks resource usage per user as execution usages for fair execution prioritization.
+// UsageTracker tracks resource usage per user for fair execution prioritization. Usage is a non-negative integer measure
+// of whatever resource consumption should be treated fairly, such as execution time, CPU time, memory, or bytes
+// transferred. The unit is up to the caller, but must be used consistently across all recorded usages, since users are
+// ranked against each other by their total recent usage. Fractional measures should be scaled to integers, such as by
+// recording milliseconds instead of seconds.
 type UsageTracker interface {
-	// RecordUsage calculates and records usage for the user.
+	// RecordUsage records usage for the user, which must be non-negative.
 	RecordUsage(userID string, usage int64)
 
 	// GetUsage returns the total recorded usage for a user, returning the usage and true if the user exists in the tracker,

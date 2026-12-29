@@ -71,6 +71,7 @@ type PriorityLimiter[R any] interface {
 }
 
 // PriorityPermit is a permit to perform an execution that must be completed by calling Record, RecordUsage, or Drop.
+// Permits returned by a PriorityLimiter can be asserted to a PriorityPermit.
 type PriorityPermit interface {
 	// Record records an execution completion and releases a permit back to the limiter. The execution duration will be used
 	// to influence the limiter. If a priority.UsageTracker is configured with the associated Prioritizer, then usage will
@@ -80,7 +81,11 @@ type PriorityPermit interface {
 	// RecordUsage records an execution completion and releases a permit back to the limiter. The execution duration will be used
 	// to influence the limiter. If a priority.UsageTracker is configured with the associated Prioritizer, then the usage
 	// for the userID will also be recorded and will influence execution priority if the limiter becomes overloaded.
-	RecordUsage(userID string, usage float64)
+	//
+	// The usage is a non-negative measure of any resource consumption, such as CPU time, memory, or bytes, in a unit of the
+	// caller's choosing that's used consistently across executions. It's independent of the execution duration that
+	// influences the limiter. Use Record to track the execution duration, in nanoseconds, as usage.
+	RecordUsage(userID string, usage int64)
 
 	// Drop releases an execution permit back to the limiter without recording a completion. This should be used when an
 	// execution completes prematurely, such as via a timeout, and we don't want the execution duration to influence the
