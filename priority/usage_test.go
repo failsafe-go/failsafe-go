@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"sync"
 	"testing"
 	"time"
 
@@ -107,6 +108,45 @@ func TestUsageTracker_GetLevel(t *testing.T) {
 		assert.Greater(t, level1, level3)
 		assert.GreaterOrEqual(t, level2, level3)
 		assert.GreaterOrEqual(t, level1, level2)
+	})
+
+	t.Run("concurrently with RecordUsage and Calibrate", func(t *testing.T) {
+		tracker := NewUsageTracker(time.Minute, 100)
+		done := make(chan struct{})
+
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				tracker.RecordUsage("user1", int64(i+1))
+			}
+			close(done)
+		}()
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-done:
+					return
+				default:
+					tracker.Calibrate()
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-done:
+					return
+				default:
+					level := tracker.GetLevel("user1", Medium)
+					assert.True(t, level >= Medium.MinLevel() && level <= Medium.MaxLevel())
+				}
+			}
+		}()
+		wg.Wait()
 	})
 }
 

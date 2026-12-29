@@ -110,8 +110,9 @@ func (ut *usageTracker) RecordUsage(userID string, usage int64) {
 
 func (ut *usageTracker) GetLevel(userID string, priority Priority) int {
 	ut.mu.RLock()
+	defer ut.mu.RUnlock()
+
 	entry := ut.users[userID]
-	ut.mu.RUnlock()
 
 	lRange := priority.levelRange()
 	// Handle users that have no recorded usages
