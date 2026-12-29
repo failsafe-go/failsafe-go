@@ -53,10 +53,8 @@ func NewHandlerWithExecutor(innerHandler http.Handler, executor failsafe.Executo
 	})
 }
 
-// NewHandlerWithLevel extracts adaptivelimiter priority and level information from an incoming request
-// and adds a level to the handling context. If a level is present in the incoming request header, it's added to the
-// context. If a level is not present but a priority is, and ensureLevel is true, then the priority will be converted
-// to a level, else if a priority is present it will be passed through the context.
+// NewHandlerWithLevel adds the priority or level from a request's headers to the handling context. If ensureLevel is true,
+// requests without a level are given one based on their priority, else priority.VeryLow.
 func NewHandlerWithLevel(innerHandler http.Handler, ensureLevel bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -76,6 +74,10 @@ func NewHandlerWithLevel(innerHandler http.Handler, ensureLevel bool) http.Handl
 				}
 				r = r.WithContext(ctx)
 			}
+		}
+		if ensureLevel && ctx.Value(priority.LevelKey) == nil {
+			p := max(priority.FromContext(ctx), priority.VeryLow)
+			r = r.WithContext(priority.ContextWithLevel(ctx, p.RandomLevel()))
 		}
 
 		innerHandler.ServeHTTP(w, r)

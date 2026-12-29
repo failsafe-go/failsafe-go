@@ -216,6 +216,27 @@ func TestNewHandlerWithLevel(t *testing.T) {
 			assert.GreaterOrEqual(t, level, 200)
 			assert.LessOrEqual(t, level, 299)
 		})
+
+		t.Run("should convert priority from context to level", func(t *testing.T) {
+			req := httptest.NewRequest("GET", "/", nil)
+			req = req.WithContext(priority.High.AddTo(req.Context()))
+
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, req)
+
+			level, err := strconv.Atoi(recorder.Body.String())
+			assert.NoError(t, err)
+			assert.Equal(t, priority.High, priority.FromLevel(level))
+		})
+
+		t.Run("should use VeryLow level with no level or priority", func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequest("GET", "/", nil))
+
+			level, err := strconv.Atoi(recorder.Body.String())
+			assert.NoError(t, err)
+			assert.Equal(t, priority.VeryLow, priority.FromLevel(level))
+		})
 	})
 
 	t.Run("ensureLevel=false", func(t *testing.T) {

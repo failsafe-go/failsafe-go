@@ -12,6 +12,7 @@
 - A prioritized `AdaptiveLimiter` now records the levels of executions that are rejected by a gRPC `tap.ServerInHandle`. Previously, the `Prioritizer`'s rejection threshold could keep rising during an overload, rejecting more executions than needed.
 - An `AdaptiveThrottler` no longer rejects executions based on expired results, including those from idle throttlers that share its `Prioritizer`.
 - Prioritized `AdaptiveLimiter`s and `AdaptiveThrottler`s now treat executions with no priority or level as `VeryLow` priority. Previously, an `AdaptiveThrottler` might never reject them.
+- The `ensureLevel` option in `failsafehttp` and `failsafegrpc` now also adds a `VeryLow` level to requests that have no priority or level.
 - Fixed #156 - `AdaptiveLimiter`s that share a `Prioritizer` no longer reject executions while they have spare capacity. The rejection threshold is now based on the most overloaded limiter, rather than the sum of all limiters, and each limiter's max queue size is now enforced.
 - Fixed #157 - Discarding a response no longer blocks the policy. Previously, a server that stalled mid-body could block a `RetryPolicy` before its retry. `failsafehttp` now drains discarded bodies in the background, for up to 1 second. Thanks to @nicdumz for the report.
 
