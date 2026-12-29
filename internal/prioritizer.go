@@ -70,6 +70,7 @@ type BasePrioritizer[S Stats] struct {
 	// Mutable state
 	mu              sync.Mutex
 	statsFuncs      []func() S // Guarded by mu
+	calibrateFuncs  []func()   // Guarded by mu
 	numStats        atomic.Int32
 	smoothedRate    util.MovingAverage // Guarded by mu
 	rejectionRate   float64            // Guarded by mu
@@ -81,6 +82,14 @@ func (p *BasePrioritizer[S]) Register(statsFunc func() S) {
 	defer p.mu.Unlock()
 	p.statsFuncs = append(p.statsFuncs, statsFunc)
 	p.numStats.Add(1)
+}
+
+// OnCalibrate registers a func to be called each time the Prioritizer is calibrated. This can be used by policies that
+// have their own rejection threshold.
+func (p *BasePrioritizer[S]) OnCalibrate(calibrateFunc func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calibrateFuncs = append(p.calibrateFuncs, calibrateFunc)
 }
 
 func (p *BasePrioritizer[S]) RejectionRate() float64 {
@@ -113,12 +122,14 @@ func (p *BasePrioritizer[S]) Calibrate() {
 		p.rejectionRate = 0 // Stop rejecting, since a moving average only approaches 0
 	}
 
-	var newThresh int32
-	if p.rejectionRate > 0 {
-		newThresh = int32(p.LevelTracker.GetLevel(p.rejectionRate))
-	}
+	newThresh := int32(p.ThresholdForRate(p.rejectionRate))
+	calibrateFuncs := p.calibrateFuncs
 	p.mu.Unlock()
 	oldThresh := p.RejectionThresh.Swap(newThresh)
+
+	for _, calibrateFn := range calibrateFuncs {
+		calibrateFn()
+	}
 
 	if p.logger != nil && p.logger.Enabled(nil, slog.LevelDebug) {
 		extraArgs := stats.DebugLogArgs()
@@ -140,6 +151,15 @@ func (p *BasePrioritizer[S]) Calibrate() {
 	if p.UsageTracker != nil {
 		p.UsageTracker.Calibrate()
 	}
+}
+
+// ThresholdForRate returns the level below which executions should be rejected in order to achieve the rejectionRate,
+// based on the levels that were recently recorded.
+func (p *BasePrioritizer[S]) ThresholdForRate(rejectionRate float64) int {
+	if rejectionRate == 0 {
+		return 0
+	}
+	return p.LevelTracker.GetLevel(rejectionRate)
 }
 
 // LevelFromContext gets a level based on usage from the user in the context, else returns LevelFromContext, else a random

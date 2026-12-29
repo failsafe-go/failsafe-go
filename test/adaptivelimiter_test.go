@@ -205,7 +205,7 @@ func TestPriorityLimiter(t *testing.T) {
 	t.Run("should acquire permit when priority is above rejection threshold", func(t *testing.T) {
 		// Given
 		p := adaptivelimiter.NewPrioritizer()
-		rejectionThreshold := testutil.GetPrioritizerRejectionThreshold(p)
+		rejectionThreshold := testutil.GetRejectionThreshold(p)
 		limiter := adaptivelimiter.NewBuilder[string]().
 			WithLimits(2, 2, 2).
 			WithMaxWaitTime(time.Second).
@@ -224,7 +224,7 @@ func TestPriorityLimiter(t *testing.T) {
 	t.Run("should not acquire permit when priority is below rejection threshold", func(t *testing.T) {
 		// Given
 		p := adaptivelimiter.NewPrioritizer()
-		rejectionThreshold := testutil.GetPrioritizerRejectionThreshold(p)
+		rejectionThreshold := testutil.GetRejectionThreshold(p)
 		limiter := adaptivelimiter.NewBuilder[string]().
 			WithLimits(1, 1, 1).
 			WithMaxWaitTime(time.Second).
@@ -296,7 +296,7 @@ func TestPriorityLimiter(t *testing.T) {
 		tracker.Calibrate()
 
 		// Set the rejection threshold
-		testutil.GetPrioritizerRejectionThreshold(p).Store(275)
+		testutil.GetRejectionThreshold(p).Store(275)
 
 		// When / Then - user 1's level is above the threshold
 		mediumCtx := priority.ContextWithPriority(context.Background(), priority.Medium)
