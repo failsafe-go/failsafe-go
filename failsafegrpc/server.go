@@ -118,9 +118,8 @@ func contextWithLevel(ctx context.Context, ensureLevel bool) context.Context {
 				p := priority.Priority(priorityInt)
 				if ensureLevel {
 					return priority.ContextWithLevel(ctx, p.RandomLevel())
-				} else {
-					return p.AddTo(ctx)
 				}
+				return p.AddTo(ctx)
 			}
 		}
 	}
