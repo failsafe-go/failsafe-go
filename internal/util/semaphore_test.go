@@ -14,7 +14,7 @@ func TestDynamicSemaphore_Acquire(t *testing.T) {
 
 	t.Run("should release permits to waiters", func(t *testing.T) {
 		// Given
-		s := NewDynamicSemaphore(1)
+		s := NewDynamicSemaphore(1, 5)
 		assert.NoError(t, s.Acquire(context.Background()))
 		assert.Equal(t, 1, s.Used())
 
@@ -30,7 +30,7 @@ func TestDynamicSemaphore_Acquire(t *testing.T) {
 
 	t.Run("should unblock waiters when context completed", func(t *testing.T) {
 		// Given
-		s := NewDynamicSemaphore(1)
+		s := NewDynamicSemaphore(1, 5)
 		assert.NoError(t, s.Acquire(context.Background()))
 		ctx, cancel := context.WithCancel(context.Background())
 
@@ -48,7 +48,7 @@ func TestDynamicSemaphore_AcquireWithPriority(t *testing.T) {
 	// Fills a semaphore and adds waiters with the priorities, returning a channel that receives the index of each waiter as
 	// it's unblocked.
 	setup := func(t *testing.T, priorities ...int) (*DynamicSemaphore, chan int) {
-		s := NewDynamicSemaphore(1)
+		s := NewDynamicSemaphore(1, 5)
 		assert.NoError(t, s.Acquire(context.Background()))
 		unblocked := make(chan int, len(priorities))
 		for i, priority := range priorities {
@@ -103,7 +103,7 @@ func TestDynamicSemaphore_AcquireWithMaxWait(t *testing.T) {
 
 	t.Run("should release permits to waiters", func(t *testing.T) {
 		// Given
-		s := NewDynamicSemaphore(1)
+		s := NewDynamicSemaphore(1, 5)
 		assert.NoError(t, s.Acquire(context.Background()))
 		assert.Equal(t, 1, s.Used())
 
@@ -119,7 +119,7 @@ func TestDynamicSemaphore_AcquireWithMaxWait(t *testing.T) {
 
 	t.Run("should unblock waiters when context completed", func(t *testing.T) {
 		// Given
-		s := NewDynamicSemaphore(1)
+		s := NewDynamicSemaphore(1, 5)
 		assert.NoError(t, s.Acquire(context.Background()))
 		ctx, cancel := context.WithCancel(context.Background())
 
@@ -132,7 +132,7 @@ func TestDynamicSemaphore_AcquireWithMaxWait(t *testing.T) {
 
 	t.Run("should unblock waiters when max wait time exceeded", func(t *testing.T) {
 		// Given
-		s := NewDynamicSemaphore(1)
+		s := NewDynamicSemaphore(1, 5)
 		assert.NoError(t, s.Acquire(context.Background()))
 
 		// When / Then
@@ -171,7 +171,7 @@ func TestDynamicSemaphore_TryAcquire(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			s := NewDynamicSemaphore(tc.size)
+			s := NewDynamicSemaphore(tc.size, 5)
 			for i := 0; i < tc.acquires; i++ {
 				s.TryAcquire()
 			}
@@ -184,7 +184,7 @@ func TestDynamicSemaphore_SetSize(t *testing.T) {
 	t.Parallel()
 
 	t.Run("should wake waiter when setting larger size", func(t *testing.T) {
-		s := NewDynamicSemaphore(1)
+		s := NewDynamicSemaphore(1, 5)
 		assert.NoError(t, s.Acquire(context.Background()))
 
 		go s.Acquire(context.Background())
@@ -198,7 +198,7 @@ func TestDynamicSemaphore_SetSize(t *testing.T) {
 	})
 
 	t.Run("should block acquires when setting smaller size", func(t *testing.T) {
-		s := NewDynamicSemaphore(3)
+		s := NewDynamicSemaphore(3, 5)
 		for range 3 {
 			assert.NoError(t, s.Acquire(context.Background()))
 		}
@@ -248,7 +248,7 @@ func TestDynamicSemaphore_IsFull(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			s := NewDynamicSemaphore(tc.size)
+			s := NewDynamicSemaphore(tc.size, 5)
 			for i := 0; i < tc.acquires; i++ {
 				s.TryAcquire()
 			}
@@ -258,7 +258,7 @@ func TestDynamicSemaphore_IsFull(t *testing.T) {
 }
 
 func TestDynamicSemaphore_Waiters(t *testing.T) {
-	s := NewDynamicSemaphore(1)
+	s := NewDynamicSemaphore(1, 5)
 	assert.NoError(t, s.Acquire(context.Background()))
 
 	wg := sync.WaitGroup{}

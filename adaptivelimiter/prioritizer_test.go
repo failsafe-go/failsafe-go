@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/failsafe-go/failsafe-go/internal"
 	"github.com/failsafe-go/failsafe-go/priority"
 )
 
@@ -40,6 +41,31 @@ func TestPrioritizer_Calibrate(t *testing.T) {
 	p.Calibrate()
 	assert.Equal(t, .5, p.RejectionRate())
 	assert.True(t, p.RejectionThreshold() > 0 && p.RejectionThreshold() < 200, "low priority execution should be rejected")
+}
+
+// Tests that the rejection rate is smoothed when a queue alternates between full and empty.
+func TestPrioritizer_CalibrateSmoothsRejectionRate(t *testing.T) {
+	stats := &queueStats{rejectionThreshold: 20, maxQueue: 30}
+	p := NewPrioritizer().(*internal.BasePrioritizer[*queueStats])
+	p.Register(func() *queueStats { return stats })
+	calibrate := func(queued int) float64 {
+		stats.queued = queued
+		p.Calibrate()
+		return p.RejectionRate()
+	}
+
+	for range 20 {
+		calibrate(30)
+		calibrate(0)
+	}
+	assert.InDelta(t, .6, calibrate(30), .01)
+	assert.InDelta(t, .4, calibrate(0), .01)
+
+	// The rate should return to 0 when the queue stays empty
+	for range 20 {
+		calibrate(0)
+	}
+	assert.Equal(t, 0.0, p.RejectionRate())
 }
 
 func TestPrioritizer_WithLogger(t *testing.T) {

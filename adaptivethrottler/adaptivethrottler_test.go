@@ -7,6 +7,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/failsafe-go/failsafe-go/internal/testutil"
+	"github.com/failsafe-go/failsafe-go/internal/util"
 )
 
 func TestAdaptiveThrottler_AcquirePermit(t *testing.T) {
@@ -70,6 +73,29 @@ func TestAdaptiveThrottler_AcquirePermit(t *testing.T) {
 		}
 		assert.Fail(t, "should have failed to acquire permit")
 	})
+}
+
+// Tests that results which are older than the thresholding period don't cause rejections, even if nothing has been recorded
+// since then.
+func TestAdaptiveThrottler_ExpiresOldResults(t *testing.T) {
+	clock := testutil.NewTestClock(0)
+	p := NewPrioritizer()
+	throttler := NewBuilder[any]().BuildPrioritized(p).(*priorityThrottler[any]).adaptiveThrottler
+	throttler.ExecutionStats = util.NewTimedStats(20, time.Minute, clock)
+	recordFailures(throttler, 50)
+	p.Calibrate()
+	assert.Greater(t, p.RejectionRate(), .8)
+
+	// Old results should be expired when calibrating
+	clock.SetTime(61_000)
+	p.Calibrate()
+	assert.Equal(t, 0.0, p.RejectionRate())
+
+	// Old results should be expired when acquiring a permit
+	recordFailures(throttler, 50)
+	clock.SetTime(122_000)
+	assert.True(t, throttler.TryAcquirePermit())
+	assert.Equal(t, 0.0, throttler.RejectionRate())
 }
 
 // Rejected requests must count as requests, as in the SRE book. Against a backend that accepts a fixed number of

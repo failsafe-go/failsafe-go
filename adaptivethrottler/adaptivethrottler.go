@@ -185,6 +185,7 @@ func (t *adaptiveThrottler[R]) AcquirePermit() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	t.Expire()
 	t.rejectionRate = t.computeRejectionRate()
 
 	// Check for successful acquisition

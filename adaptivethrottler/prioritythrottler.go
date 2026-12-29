@@ -22,9 +22,9 @@ type PriorityThrottler[R any] interface {
 	Metrics
 
 	// AcquirePermit attempts to acquire a permit for an execution at the priority or level contained in the context,
-	// returning ErrExceeded if one could not be acquired. A priority must be stored in the context using the PriorityKey,
-	// or a level must be stored in the context using the LevelKey. The priority or level must be greater than the current
-	// rejection threshold for admission. Levels must be between 0 and 499.
+	// returning ErrExceeded if one could not be acquired. A priority can be stored in the context using the PriorityKey, or
+	// a level can be stored in the context using the LevelKey, else priority.VeryLow is used. The priority or level must be
+	// greater than the current rejection threshold for admission. Levels must be between 0 and 499.
 	//
 	// Example usage:
 	//   ctx := priority.ContextWithPriority(context.Background(), priority.High)
@@ -41,9 +41,9 @@ type PriorityThrottler[R any] interface {
 	AcquirePermitWithLevel(level int) error
 
 	// TryAcquirePermit attempts to acquire a permit for an execution at the priority or level contained in the context,
-	// returning one could be acquired. A priority must be stored in the context using the PriorityKey, or a level must be
-	// stored in the context using the LevelKey. The priority or level must be greater than the current rejection threshold
-	// for admission. Levels must be between 0 and 499.
+	// returning whether one could be acquired. A priority can be stored in the context using the PriorityKey, or a level can
+	// be stored in the context using the LevelKey, else priority.VeryLow is used. The priority or level must be greater than
+	// the current rejection threshold for admission. Levels must be between 0 and 499.
 	//
 	// Example usage:
 	//   ctx := priority.ContextWithPriority(context.Background(), priority.High)
@@ -82,11 +82,7 @@ type priorityThrottler[R any] struct {
 func (*priorityThrottler[R]) ResultAgnostic() {}
 
 func (t *priorityThrottler[R]) AcquirePermit(ctx context.Context) error {
-	level := priority.LevelFromContext(ctx)
-	if level == -1 {
-		level = 0
-	}
-	return t.AcquirePermitWithLevel(level)
+	return t.AcquirePermitWithLevel(t.prioritizer.LevelFromContext(ctx))
 }
 
 func (t *priorityThrottler[R]) AcquirePermitWithPriority(priority priority.Priority) error {
@@ -152,6 +148,8 @@ func (s *throttlerStats) DebugLogArgs() []any {
 func (t *priorityThrottler[R]) getThrottlerStats() *throttlerStats {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+
+	t.Expire()
 	return &throttlerStats{rejectionRate: t.computeRejectionRate()}
 }
 

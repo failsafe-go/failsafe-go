@@ -16,6 +16,7 @@ type ExecutionStats interface {
 	SuccessRate() float64
 	RecordFailure()
 	RecordSuccess()
+	Expire()
 	Reset()
 }
 
@@ -99,6 +100,8 @@ func (c *countingStats) RecordSuccess() {
 	c.setNext(true)
 }
 
+func (c *countingStats) Expire() {}
+
 func (c *countingStats) Reset() {
 	c.bitSet.ClearAll()
 	c.head = 0
@@ -180,4 +183,8 @@ func (s *timedStats) RecordFailure() {
 func (s *timedStats) RecordSuccess() {
 	s.ExpireBuckets().successes++
 	s.Summary.successes++
+}
+
+func (s *timedStats) Expire() {
+	s.ExpireBuckets()
 }

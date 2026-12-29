@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/failsafe-go/failsafe-go/internal/util"
 	"github.com/failsafe-go/failsafe-go/priority"
 )
 
@@ -20,6 +21,10 @@ type BasePrioritizerConfig[S Stats] struct {
 
 	// RejectionStats returns the stats that rejections should be based on, given the stats for each registered policy.
 	RejectionStats func(statsFuncs []func() S) S
+
+	// RejectionRateAge is the age, in calibrations, of the moving average that's used to smooth the rejection rate. Rates
+	// are not smoothed by default.
+	RejectionRateAge uint
 }
 
 var _ priority.PrioritizerBuilder = &BasePrioritizerConfig[Stats]{}
@@ -46,6 +51,7 @@ func (c *BasePrioritizerConfig[S]) Build() priority.Prioritizer {
 	}
 	return &BasePrioritizer[S]{
 		BasePrioritizerConfig: pCopy, // TODO copy base fields
+		smoothedRate:          util.NewMovingAverage(max(1, pCopy.RejectionRateAge), 1),
 	}
 }
 
@@ -66,7 +72,8 @@ type BasePrioritizer[S Stats] struct {
 	statsFuncs      []func() S // Guarded by mu
 	calibrateFuncs  []func()   // Guarded by mu
 	numStats        atomic.Int32
-	rejectionRate   float64 // Guarded by mu
+	smoothedRate    util.MovingAverage // Guarded by mu
+	rejectionRate   float64            // Guarded by mu
 	RejectionThresh atomic.Int32
 }
 
@@ -109,7 +116,11 @@ func (p *BasePrioritizer[S]) Calibrate() {
 	}
 
 	stats := p.RejectionStats(p.statsFuncs)
-	p.rejectionRate = stats.ComputeRejectionRate()
+	rate := stats.ComputeRejectionRate()
+	p.rejectionRate = p.smoothedRate.Add(rate)
+	if rate == 0 && p.rejectionRate < .01 {
+		p.rejectionRate = 0 // Stop rejecting, since a moving average only approaches 0
+	}
 
 	newThresh := int32(p.ThresholdForRate(p.rejectionRate))
 	calibrateFuncs := p.calibrateFuncs
@@ -151,7 +162,8 @@ func (p *BasePrioritizer[S]) ThresholdForRate(rejectionRate float64) int {
 	return p.LevelTracker.GetLevel(rejectionRate)
 }
 
-// LevelFromContext gets a level based on usage from the user in the context, else returns LevelFromContext, else 0.
+// LevelFromContext gets a level based on usage from the user in the context, else returns LevelFromContext, else a random
+// VeryLow level.
 func (p *BasePrioritizer[S]) LevelFromContext(ctx context.Context) int {
 	if ctx != nil {
 		if p.UsageTracker != nil {
@@ -163,7 +175,7 @@ func (p *BasePrioritizer[S]) LevelFromContext(ctx context.Context) int {
 			return level
 		}
 	}
-	return 0
+	return priority.VeryLow.RandomLevel()
 }
 
 // LevelFromContextWithPriority gets a level based on usage from the user in the context and the priority, else returns

@@ -32,6 +32,8 @@ func TestContextWithPriority(t *testing.T) {
 
 func TestContextWithLevel(t *testing.T) {
 	assert.Equal(t, 12, ContextWithLevel(context.Background(), 12).Value(LevelKey))
+	assert.Equal(t, 0, ContextWithLevel(context.Background(), -5).Value(LevelKey))
+	assert.Equal(t, 499, ContextWithLevel(context.Background(), 500).Value(LevelKey))
 }
 
 func TestFromContext(t *testing.T) {
@@ -127,6 +129,16 @@ func TestWindowedLevelTracker_SingleValue(t *testing.T) {
 	assert.Equal(t, 250, tracker.GetLevel(0.5))
 	assert.Equal(t, 250, tracker.GetLevel(0.75))
 	assert.Equal(t, 250, tracker.GetLevel(1.0))
+}
+
+func TestWindowedLevelTracker_OutOfRangeLevels(t *testing.T) {
+	tracker := NewLevelTracker(1000)
+
+	tracker.RecordLevel(-5)
+	tracker.RecordLevel(500)
+
+	assert.Equal(t, 0, tracker.GetLevel(0.5))
+	assert.Equal(t, 499, tracker.GetLevel(1.0))
 }
 
 func TestWindowedLevelTracker_BasicQuantiles(t *testing.T) {

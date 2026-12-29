@@ -386,9 +386,18 @@ func (c *config[R]) OnLimitChanged(listener func(event LimitChangedEvent)) Build
 }
 
 func (c *config[R]) Build() AdaptiveLimiter[R] {
+	limiter := c.build(1)
+	if c.initialRejectionFactor != 0 && c.maxRejectionFactor != 0 {
+		return &queueingLimiter[R]{adaptiveLimiter: limiter}
+	}
+	return limiter
+}
+
+// build builds an adaptiveLimiter whose waiters can have some number of priorities.
+func (c *config[R]) build(priorities int) *adaptiveLimiter[R] {
 	limiter := &adaptiveLimiter[R]{
 		config:                *c,
-		semaphore:             util.NewDynamicSemaphore(int(c.initialLimit)),
+		semaphore:             util.NewDynamicSemaphore(int(c.initialLimit), priorities),
 		limit:                 float64(c.initialLimit),
 		recentRTT:             tdigestSample{TDigest: tdigest.NewWithCompression(100)},
 		medianFilter:          util.NewMovingMedian(smoothedSamples),
@@ -401,11 +410,8 @@ func (c *config[R]) Build() AdaptiveLimiter[R] {
 	if c.maxLimitStabilizationWindow != 0 {
 		limiter.maxInflightWindow = util.NewMaxWindow(c.maxLimitStabilizationWindow)
 	}
-	if c.initialRejectionFactor != 0 && c.maxRejectionFactor != 0 {
-		if c.maxWaitTime == 0 {
-			limiter.config.maxWaitTime = -1 // Wait indefinitely for queued executions
-		}
-		return &queueingLimiter[R]{adaptiveLimiter: limiter}
+	if c.initialRejectionFactor != 0 && c.maxRejectionFactor != 0 && c.maxWaitTime == 0 {
+		limiter.config.maxWaitTime = -1 // Wait indefinitely for queued executions
 	}
 	return limiter
 }
@@ -416,7 +422,7 @@ func (c *config[R]) BuildPrioritized(p priority.Prioritizer) PriorityLimiter[R] 
 		c.maxRejectionFactor = 3
 	}
 	limiter := &priorityLimiter[R]{
-		queueingLimiter: c.Build().(*queueingLimiter[R]),
+		queueingLimiter: &queueingLimiter[R]{adaptiveLimiter: c.build(int(priority.VeryHigh) + 1)},
 		prioritizer:     p.(*internal.BasePrioritizer[*queueStats]),
 	}
 	limiter.prioritizer.Register(limiter.getQueueStats)

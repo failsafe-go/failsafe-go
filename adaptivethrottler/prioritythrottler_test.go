@@ -1,6 +1,7 @@
 package adaptivethrottler
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,6 +41,29 @@ func TestPriorityThrottler_AcquirePermitWithPriority(t *testing.T) {
 		// Then
 		assert.Error(t, err, ErrExceeded)
 	})
+}
+
+// Asserts that executions with no priority or level can still be rejected, even when no other executions have one.
+func TestPriorityThrottler_RejectsWithNoPriority(t *testing.T) {
+	// Given a throttler whose executions are all failing
+	p := NewPrioritizer()
+	throttler := NewBuilder[any]().BuildPrioritized(p)
+	for range 200 {
+		throttler.TryAcquirePermit(context.Background())
+		throttler.RecordFailure()
+	}
+
+	// When
+	p.Calibrate()
+	rejected := 0
+	for range 200 {
+		if !throttler.TryAcquirePermit(context.Background()) {
+			rejected++
+		}
+	}
+
+	// Then most executions should be rejected
+	assert.Greater(t, rejected, 100)
 }
 
 // Asserts that levels are recorded whether or not the request is admitted, so the Prioritizer's threshold reflects

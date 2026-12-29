@@ -74,9 +74,9 @@ func ContextWithPriority(ctx context.Context, priority Priority) context.Context
 	return context.WithValue(ctx, PriorityKey, priority)
 }
 
-// ContextWithLevel returns a context with the level value stored with the LevelKey.
+// ContextWithLevel returns a context with the level value stored with the LevelKey. Levels outside of 0 to 499 are clamped.
 func ContextWithLevel(ctx context.Context, level int) context.Context {
-	return context.WithValue(ctx, LevelKey, level)
+	return context.WithValue(ctx, LevelKey, clampLevel(level))
 }
 
 // FromContext returns the priority from the context, else -1.
@@ -92,6 +92,10 @@ func FromContext(ctx context.Context) Priority {
 // FromLevel returns the priority whose range contains the level. Levels outside of 0 to 499 return the nearest priority.
 func FromLevel(level int) Priority {
 	return min(max(Priority(level/levelsPerPriority), VeryLow), VeryHigh)
+}
+
+func clampLevel(level int) int {
+	return min(max(level, 0), totalLevels-1)
 }
 
 // LevelFromContext returns a level for the level contained within the given context, else if a priority is contained
@@ -137,6 +141,7 @@ func NewLevelTracker(windowSize int) LevelTracker {
 }
 
 func (lt *windowedLevelTracker) RecordLevel(level int) {
+	level = clampLevel(level)
 	lt.mu.Lock()
 	defer lt.mu.Unlock()
 

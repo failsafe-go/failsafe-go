@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -248,6 +249,21 @@ func TestNewUnaryServerInterceptorWithLevel(t *testing.T) {
 			level := result.(int)
 			assert.GreaterOrEqual(t, level, 200)
 			assert.LessOrEqual(t, level, 299)
+		})
+
+		t.Run("should convert priority from context to level", func(t *testing.T) {
+			result, err := interceptor(priority.High.AddTo(context.Background()), nil, nil, mockHandler)
+
+			assert.NoError(t, err)
+			assert.Equal(t, priority.High, priority.FromLevel(result.(int)))
+		})
+
+		t.Run("should use VeryLow level with no level or priority", func(t *testing.T) {
+			result, err := interceptor(context.Background(), nil, nil, mockHandler)
+
+			assert.NoError(t, err)
+			require.IsType(t, 0, result)
+			assert.Equal(t, priority.VeryLow, priority.FromLevel(result.(int)))
 		})
 	})
 

@@ -48,11 +48,9 @@ func NewServerInHandleWithExecutor[R any](executor failsafe.Executor[R]) tap.Ser
 	}
 }
 
-// NewServerInHandleWithLevel extracts adaptivelimiter priority and level information from an incoming request and adds a
-// level to the context that is passed to the innerHandle, and to any interceptors and handlers that follow. If a level is
-// present in the incoming request metadata, it's added to the context. If a level is not present but a priority is, and
-// ensureLevel is true, then the priority will be converted to a level, else if a priority is present it will be passed
-// through the context. If the context already has a level, it's not changed.
+// NewServerInHandleWithLevel adds the priority or level from a request's metadata to the context that's passed to the
+// innerHandle, and to any interceptors and handlers that follow. If ensureLevel is true, requests without a level are given
+// one based on their priority, else priority.VeryLow. A level that's already in the context is not changed.
 //
 // This can be used with a prioritized AdaptiveLimiter to reject requests early. Since a tap.ServerInHandle only checks if
 // an AdaptiveLimiter has capacity, an interceptor is also needed to acquire permits:
@@ -94,19 +92,17 @@ func NewUnaryServerInterceptorWithExecutor[R any](executor failsafe.Executor[R])
 	}
 }
 
-// NewUnaryServerInterceptorWithLevel extracts adaptivelimiter priority and level information from an incoming request
-// and adds a level to the handling context. If a level is present in the incoming request metadata, it's added to the
-// context. If a level is not present but a priority is, and ensureLevel is true, then the priority will be converted
-// to a level, else if a priority is present it will be passed through the context. If the context already has a level,
-// such as from NewServerInHandleWithLevel, it's not changed.
+// NewUnaryServerInterceptorWithLevel adds the priority or level from a request's metadata to the handling context. If
+// ensureLevel is true, requests without a level are given one based on their priority, else priority.VeryLow. A level that's
+// already in the context, such as from NewServerInHandleWithLevel, is not changed.
 func NewUnaryServerInterceptorWithLevel(ensureLevel bool) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		return handler(contextWithLevel(ctx, ensureLevel), req)
 	}
 }
 
-// contextWithLevel returns a context with the level or priority from the ctx's incoming metadata, if any. If the ctx
-// already has a level, it's returned as is, so that a priority is only converted to a level once per request.
+// contextWithLevel adds the priority or level from the ctx's incoming metadata to the ctx. A level that's already in the ctx
+// is not changed, so that a level is only generated once per request.
 func contextWithLevel(ctx context.Context, ensureLevel bool) context.Context {
 	if ctx.Value(priority.LevelKey) != nil {
 		return ctx
@@ -127,6 +123,10 @@ func contextWithLevel(ctx context.Context, ensureLevel bool) context.Context {
 				}
 			}
 		}
+	}
+	if ensureLevel {
+		p := max(priority.FromContext(ctx), priority.VeryLow)
+		return priority.ContextWithLevel(ctx, p.RandomLevel())
 	}
 	return ctx
 }
