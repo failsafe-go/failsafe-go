@@ -153,6 +153,8 @@ func (s *throttlerStats) DebugLogArgs() []any {
 func (t *priorityThrottler[R]) getThrottlerStats() *throttlerStats {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+
+	t.Expire()
 	return &throttlerStats{
 		executions: float64(t.ExecutionCount()),
 		rejectionRate: computeRejectionRate(
