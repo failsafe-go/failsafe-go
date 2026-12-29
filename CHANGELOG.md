@@ -3,6 +3,7 @@
 ### Improvements
 
 - A prioritized `AdaptiveLimiter` now admits queued executions by priority, rather than in FIFO order, so high priority executions no longer wait behind lower priorities. Low priority executions may wait longer as a result.
+- A prioritized `AdaptiveLimiter`'s rejection rate is now smoothed across calibrations. Previously, the rejection threshold could alternate between rejecting everything and nothing, which caused high priority executions to be rejected nearly as often as low priority ones.
 - Added `failsafegrpc.NewServerInHandleWithLevel`, which makes the priority or level in a gRPC request's metadata available to policies in a `tap.ServerInHandle`. `NewUnaryServerInterceptorWithLevel` also no longer replaces a level that's already in the context.
 
 ### Bug Fixes

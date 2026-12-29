@@ -5,6 +5,10 @@ import (
 	"github.com/failsafe-go/failsafe-go/priority"
 )
 
+// rejectionRateAge is how many calibrations rejection rates are smoothed over. A queue can fill or drain between
+// calibrations, so without smoothing, the rejection threshold can alternate between rejecting everything and nothing.
+const rejectionRateAge = 5
+
 // NewPrioritizer returns a new Prioritizer.
 func NewPrioritizer() priority.Prioritizer {
 	return NewPrioritizerBuilder().Build()
@@ -14,7 +18,8 @@ func NewPrioritizer() priority.Prioritizer {
 func NewPrioritizerBuilder() PrioritizerBuilder {
 	return &prioritizerConfig{
 		BasePrioritizerConfig: &internal.BasePrioritizerConfig[*queueStats]{
-			RejectionStats: mostOverloaded,
+			RejectionStats:   mostOverloaded,
+			RejectionRateAge: rejectionRateAge,
 		},
 	}
 }

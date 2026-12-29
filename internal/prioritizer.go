@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/failsafe-go/failsafe-go/internal/util"
 	"github.com/failsafe-go/failsafe-go/priority"
 )
 
@@ -20,6 +21,10 @@ type BasePrioritizerConfig[S Stats] struct {
 
 	// RejectionStats returns the stats that rejections should be based on, given the stats for each registered policy.
 	RejectionStats func(statsFuncs []func() S) S
+
+	// RejectionRateAge is the age, in calibrations, of the moving average that's used to smooth the rejection rate. Rates
+	// are not smoothed by default.
+	RejectionRateAge uint
 }
 
 var _ priority.PrioritizerBuilder = &BasePrioritizerConfig[Stats]{}
@@ -46,6 +51,7 @@ func (c *BasePrioritizerConfig[S]) Build() priority.Prioritizer {
 	}
 	return &BasePrioritizer[S]{
 		BasePrioritizerConfig: pCopy, // TODO copy base fields
+		smoothedRate:          util.NewMovingAverage(max(1, pCopy.RejectionRateAge), 1),
 	}
 }
 
@@ -65,7 +71,8 @@ type BasePrioritizer[S Stats] struct {
 	mu              sync.Mutex
 	statsFuncs      []func() S // Guarded by mu
 	numStats        atomic.Int32
-	rejectionRate   float64 // Guarded by mu
+	smoothedRate    util.MovingAverage // Guarded by mu
+	rejectionRate   float64            // Guarded by mu
 	RejectionThresh atomic.Int32
 }
 
@@ -100,7 +107,11 @@ func (p *BasePrioritizer[S]) Calibrate() {
 	}
 
 	stats := p.RejectionStats(p.statsFuncs)
-	p.rejectionRate = stats.ComputeRejectionRate()
+	rate := stats.ComputeRejectionRate()
+	p.rejectionRate = p.smoothedRate.Add(rate)
+	if rate == 0 && p.rejectionRate < .01 {
+		p.rejectionRate = 0 // Stop rejecting, since a moving average only approaches 0
+	}
 
 	var newThresh int32
 	if p.rejectionRate > 0 {
