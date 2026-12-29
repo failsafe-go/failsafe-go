@@ -142,7 +142,8 @@ func (p *BasePrioritizer[S]) Calibrate() {
 	}
 }
 
-// LevelFromContext gets a level based on usage from the user in the context, else returns LevelFromContext, else 0.
+// LevelFromContext gets a level based on usage from the user in the context, else returns LevelFromContext, else a random
+// VeryLow level.
 func (p *BasePrioritizer[S]) LevelFromContext(ctx context.Context) int {
 	if ctx != nil {
 		if p.UsageTracker != nil {
@@ -154,7 +155,7 @@ func (p *BasePrioritizer[S]) LevelFromContext(ctx context.Context) int {
 			return level
 		}
 	}
-	return 0
+	return priority.VeryLow.RandomLevel()
 }
 
 // LevelFromContextWithPriority gets a level based on usage from the user in the context and the priority, else returns

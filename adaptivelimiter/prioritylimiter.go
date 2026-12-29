@@ -27,9 +27,9 @@ type PriorityLimiter[R any] interface {
 
 	// AcquirePermit attempts to acquire a permit for an execution at the priority or level contained in the context,
 	// waiting until one is available or the execution is canceled. Returns [context.Canceled] if the ctx is canceled. A
-	// priority must be stored in the context using the PriorityKey, else a level must be stored in the context using the
-	// LevelKey. If the limiter is full, levels below the current rejection threshold are rejected with ErrExceeded.
-	// Levels must be between 0 and 499.
+	// priority can be stored in the context using the PriorityKey, or a level can be stored in the context using the
+	// LevelKey, else priority.VeryLow is used. If the limiter is full, levels below the current rejection threshold are
+	// rejected with ErrExceeded. Levels must be between 0 and 499.
 	//
 	// Example usage:
 	//   ctx := priority.ContextWithPriority(context.Background(), priority.High)
@@ -38,9 +38,9 @@ type PriorityLimiter[R any] interface {
 
 	// AcquirePermitWithMaxWait attempts to acquire a permit for an execution at the priority or level contained in the
 	// context, waiting until one is available, the execution is canceled, or the maxWaitTime is exceeded. Returns
-	// [context.Canceled] if the ctx is canceled. A priority must be stored in the context using the PriorityKey, else a
-	// level must be stored in the context using the LevelKey. If the limiter is full, levels below the current
-	// rejection threshold are rejected with ErrExceeded. Levels must be between 0 and 499.
+	// [context.Canceled] if the ctx is canceled. A priority can be stored in the context using the PriorityKey, or a level
+	// can be stored in the context using the LevelKey, else priority.VeryLow is used. If the limiter is full, levels below
+	// the current rejection threshold are rejected with ErrExceeded. Levels must be between 0 and 499.
 	AcquirePermitWithMaxWait(ctx context.Context, maxWaitTime time.Duration) (Permit, error)
 
 	// AcquirePermitWithPriority attempts to acquire a permit for a execution at the given priority, waiting until one is
@@ -56,7 +56,7 @@ type PriorityLimiter[R any] interface {
 
 	// CanAcquirePermit returns whether it's currently possible to acquire a permit for the priority or level contained in
 	// the context. If a priority and level are both provided, the level takes precedent. If no priority or level are
-	// provided, level 0 is used.
+	// provided, priority.VeryLow is used.
 	CanAcquirePermit(ctx context.Context) bool
 
 	// CanAcquirePermitWithPriority returns whether it's currently possible to acquire a permit for the priority.
