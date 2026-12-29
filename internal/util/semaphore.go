@@ -11,9 +11,6 @@ import (
 // ErrWaitExceeded is returned when maxWaitTime is exceeded while waiting on a permit.
 var ErrWaitExceeded = errors.New("wait time exceeded")
 
-// numWaiterPriorities is the number of priorities that waiters can have, starting from 0.
-const numWaiterPriorities = 5
-
 // DynamicSemaphore is a semaphore that can be dynamically resized and allows blocking when full. Waiters with a higher
 // priority are always unblocked first, and waiters with the same priority are unblocked in FIFO order.
 //
@@ -24,12 +21,14 @@ type DynamicSemaphore struct {
 	// Guarded by mu
 	size       int
 	used       int
-	waiters    [numWaiterPriorities]list.List // Waiters for each priority
-	numWaiters int                            // Total waiters across all priorities
+	waiters    []list.List // Waiters for each priority
+	numWaiters int         // Total waiters across all priorities
 }
 
-func NewDynamicSemaphore(size int) *DynamicSemaphore {
-	return &DynamicSemaphore{size: size}
+// NewDynamicSemaphore creates a DynamicSemaphore with the size, whose waiters can have priorities from 0 up to, but not
+// including, the number of priorities.
+func NewDynamicSemaphore(size int, priorities int) *DynamicSemaphore {
+	return &DynamicSemaphore{size: size, waiters: make([]list.List, priorities)}
 }
 
 // Acquire acquires a permit from the sempahore with the lowest priority, blocking until one is made available via Release
@@ -39,7 +38,7 @@ func (s *DynamicSemaphore) Acquire(ctx context.Context) error {
 }
 
 // AcquireWithPriority acquires a permit from the sempahore, blocking until one is made available via Release or the ctx is
-// Done. The priority must be between 0 and 4.
+// Done. The priority must be less than the semaphore's number of priorities.
 func (s *DynamicSemaphore) AcquireWithPriority(ctx context.Context, priority int) error {
 	s.mu.Lock()
 
@@ -75,7 +74,7 @@ func (s *DynamicSemaphore) AcquireWithMaxWait(ctx context.Context, maxWaitTime t
 }
 
 // AcquireWithPriorityAndMaxWait acquires a permit from the sempahore, blocking until one is made available via Release, the
-// ctx is Done, or the maxWaitTime is hit. The priority must be between 0 and 4.
+// ctx is Done, or the maxWaitTime is hit. The priority must be less than the semaphore's number of priorities.
 func (s *DynamicSemaphore) AcquireWithPriorityAndMaxWait(ctx context.Context, priority int, maxWaitTime time.Duration) error {
 	s.mu.Lock()
 
@@ -179,7 +178,7 @@ func (s *DynamicSemaphore) SetSize(size int) {
 // Wakes the first blocked waiter with the highest priority and acquires a permit for it.
 // Requires s.mu to be locked and s.numWaiters to be > 0 before calling.
 func (s *DynamicSemaphore) wakeAndAcquire() {
-	for priority := numWaiterPriorities - 1; priority >= 0; priority-- {
+	for priority := len(s.waiters) - 1; priority >= 0; priority-- {
 		waiters := &s.waiters[priority]
 		if waiterElem := waiters.Front(); waiterElem != nil {
 			s.used++
