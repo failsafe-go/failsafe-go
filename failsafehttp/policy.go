@@ -67,13 +67,16 @@ func NewRetryPolicyBuilder() retrypolicy.Builder[*http.Response] {
 		WithDelayFunc(DelayFunc)
 }
 
-// DelayFunc delays according to an http.Response Retry-After header. This can be used as a delay in a RetryPolicy or a CircuitBreaker.
+// DelayFunc delays according to an http.Response Retry-After header, which may contain a number of seconds or an HTTP date. This can be used as a delay in a RetryPolicy or a CircuitBreaker.
 func DelayFunc(exec failsafe.ExecutionAttempt[*http.Response]) time.Duration {
 	resp := exec.LastResult()
 	if resp != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
 		if header, ok := resp.Header["Retry-After"]; ok {
 			if seconds, err := strconv.Atoi(header[0]); err == nil {
 				return time.Second * time.Duration(seconds)
+			}
+			if date, err := http.ParseTime(header[0]); err == nil {
+				return max(time.Until(date), 0)
 			}
 		}
 	}
