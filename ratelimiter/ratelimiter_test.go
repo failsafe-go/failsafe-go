@@ -1,6 +1,7 @@
 package ratelimiter
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -35,6 +36,28 @@ func TestAcquirePermitWithMaxWaitTime(t *testing.T) {
 		err := limiter.AcquirePermitWithMaxWait(nil, 100*time.Millisecond)          // waits 200
 		assert.ErrorIs(t, ErrExceeded, err)
 	})
+}
+
+func TestCanceledAcquireDoesNotReservePermits(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	limiter := NewSmoothWithMaxRate[any](time.Second)
+	setTestStopwatch(limiter)
+	assert.ErrorIs(t, limiter.AcquirePermits(ctx, 2), context.Canceled)
+	assert.True(t, limiter.TryAcquirePermit())
+	assert.ErrorIs(t, limiter.AcquirePermitWithMaxWait(ctx, 0), context.Canceled)
+	assert.Equal(t, time.Second, limiter.ReservePermit())
+}
+
+func TestExpiredAcquireDoesNotConsumeBurst(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), -time.Second)
+	defer cancel()
+
+	limiter := NewBursty[any](3, time.Hour)
+	assert.ErrorIs(t, limiter.AcquirePermit(ctx), context.DeadlineExceeded)
+	assert.ErrorIs(t, limiter.AcquirePermitsWithMaxWait(ctx, 2, 0), context.DeadlineExceeded)
+	assert.True(t, limiter.TryAcquirePermits(3))
 }
 
 func TestTryAcquirePermit(t *testing.T) {

@@ -272,19 +272,11 @@ func (r *rateLimiter[R]) AcquirePermit(ctx context.Context) error {
 }
 
 func (r *rateLimiter[R]) AcquirePermits(ctx context.Context, permits uint) error {
-	waitTime := r.ReservePermits(permits)
-	if ctx != nil {
-		timer := time.NewTimer(waitTime)
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		}
-	} else {
-		time.Sleep(waitTime)
+	if ctx == nil {
+		time.Sleep(r.ReservePermits(permits))
+		return nil
 	}
-	return nil
+	return r.AcquirePermitsWithMaxWait(ctx, permits, -1)
 }
 
 func (r *rateLimiter[R]) AcquirePermitWithMaxWait(ctx context.Context, maxWaitTime time.Duration) error {
@@ -292,12 +284,16 @@ func (r *rateLimiter[R]) AcquirePermitWithMaxWait(ctx context.Context, maxWaitTi
 }
 
 func (r *rateLimiter[R]) AcquirePermitsWithMaxWait(ctx context.Context, requestedPermits uint, maxWaitTime time.Duration) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// Acquiring advances the reservation even if the caller never waits for it.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	waitTime := r.stats.acquirePermits(int(requestedPermits), maxWaitTime)
 	if waitTime == -1 {
 		return ErrExceeded
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	timer := time.NewTimer(waitTime)
 	select {
