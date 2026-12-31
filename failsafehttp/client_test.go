@@ -3,6 +3,8 @@ package failsafehttp
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"net/http"
@@ -372,6 +374,52 @@ func TestClientRetryPolicyWithRedirects(t *testing.T) {
 		With(rp).
 		AssertSuccessError(1, 1, expectedErr)
 }
+
+// Asserts that an unknown-authority TLS error is not retried, whether it is wrapped in a
+// *tls.CertificateVerificationError (Go 1.20+) or not, and whether it arrives as a bare transport
+// error (NewRoundTripper) or inside a *url.Error (NewRequest).
+func TestClientRetryPolicyDoesNotRetryUnknownAuthority(t *testing.T) {
+	unknownAuth := x509.UnknownAuthorityError{}
+	wrapped := &tls.CertificateVerificationError{Err: unknownAuth}
+	urlWrapped := &url.Error{Op: "Get", URL: "https://127.0.0.1", Err: wrapped}
+
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"bare x509.UnknownAuthorityError", unknownAuth},
+		{"wrapped in tls.CertificateVerificationError", wrapped},
+		{"wrapped in url.Error", urlWrapped},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			attempts := 0
+			transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
+				attempts++
+				return nil, tc.err
+			})
+			policy := NewRetryPolicyBuilder().Build()
+
+			_, err := (&http.Client{Transport: NewRoundTripper(transport, policy)}).Get("https://127.0.0.1")
+			assert.Error(t, err)
+			assert.ErrorAs(t, err, new(x509.UnknownAuthorityError))
+			assert.Equal(t, 1, attempts)
+
+			attempts = 0
+			req, reqErr := http.NewRequest(http.MethodGet, "https://127.0.0.1", nil)
+			assert.NoError(t, reqErr)
+			_, err = NewRequest(req, &http.Client{Transport: transport}, policy).Do()
+			assert.Error(t, err)
+			assert.ErrorAs(t, err, new(x509.UnknownAuthorityError))
+			assert.Equal(t, 1, attempts)
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestClientRetryPolicyWithUnsupportedProtocolScheme(t *testing.T) {
 	// Given

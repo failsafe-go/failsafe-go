@@ -3,6 +3,7 @@ package failsafehttp
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -31,14 +32,18 @@ func NewRetryPolicyBuilder() retrypolicy.Builder[*http.Response] {
 			if unsupportedScheme.MatchString(err.Error()) {
 				return false
 			}
+			// Do not retry on unknown authority errors. Since Go 1.20 crypto/tls wraps
+			// x509.UnknownAuthorityError in a *tls.CertificateVerificationError, and a
+			// RoundTripper receives that error without a *url.Error around it, so a
+			// direct type assertion on *url.Error does not match either case.
+			var unknownAuth x509.UnknownAuthorityError
+			if errors.As(err, &unknownAuth) {
+				return false
+			}
 			if v, ok := err.(*url.Error); ok {
 				// Do not retry when certain error messages are observed
 				if certNotTrusted.MatchString(v.Error()) ||
 					stoppedAfterRedirects.MatchString(v.Error()) {
-					return false
-				}
-				// Do not retry on unknown authority errors
-				if _, ok := v.Err.(x509.UnknownAuthorityError); ok {
 					return false
 				}
 			}
