@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/failsafe-go/failsafe-go"
@@ -141,6 +142,20 @@ func doRequest(request *http.Request, executor failsafe.Executor[*http.Response]
 		executor = executor.WithContext(ctxOuter)
 	}
 
+	// Execution cancellation that was deferred for a response that was later discarded, such as the last response of a
+	// RetryPolicy whose retries are exceeded. No body is returned to release it, so it's released when the request fails.
+	var mu sync.Mutex
+	var deferredCancels []func()
+	defer func() {
+		if resp == nil {
+			mu.Lock()
+			defer mu.Unlock()
+			for _, cancel := range deferredCancels {
+				cancel()
+			}
+		}
+	}()
+
 	return executor.GetWithExecution(func(exec failsafe.Execution[*http.Response]) (r *http.Response, e error) {
 		// Merge the latest execution context into the request for each attempt. The attempt's context is always
 		// cancellable, so that the drain of a discarded body can be bounded.
@@ -178,6 +193,9 @@ func doRequest(request *http.Request, executor failsafe.Executor[*http.Response]
 		}
 		if execInternal, ok := exec.(policy.ExecutionInternal[*http.Response]); ok {
 			body.cancelFn = execInternal.DeferCancel()
+			mu.Lock()
+			deferredCancels = append(deferredCancels, body.cancelFn)
+			mu.Unlock()
 			execInternal.SetDiscardFunc(body.discard)
 		}
 		r.Body = body
