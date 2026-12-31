@@ -603,13 +603,59 @@ func TestBodyReaderClosesBody(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			body := &testutil.CloseTracker{Reader: tc.reader, CloseError: tc.closeError}
 
-			_, err := requestBodyReader(body)
+			_, _, err := requestBodyReader(body)
 
 			assert.ErrorIs(t, err, tc.expected)
 			assert.Equal(t, 1, body.CloseCalls())
 		})
 	}
 }
+
+// Asserts that an io.ReadSeeker that is also an io.Closer, such as *os.File, is closed once
+// after every retry has finished. The per-attempt reader is a NopCloser, so the transport
+// cannot close it, and closing it between attempts would make the later seeks fail.
+func TestReadSeekerBodyClosedOnceAfterRetries(t *testing.T) {
+	server := testutil.NewFlakyServer(t, 2, 503, 0, "ok")
+	executor := failsafe.With(NewRetryPolicyBuilder().Build())
+
+	t.Run("request", func(t *testing.T) {
+		server.Reset()
+		body := &seekCloseTracker{ReadSeeker: strings.NewReader("data")}
+		request, _ := http.NewRequest(http.MethodPost, server.URL, body)
+
+		resp, err := NewRequestWithExecutor(request, server.Client(), executor).Do()
+
+		assert.NoError(t, err)
+		assert.Equal(t, 200, resp.StatusCode)
+		assert.Equal(t, 1, body.CloseCalls())
+	})
+
+	t.Run("round tripper", func(t *testing.T) {
+		server.Reset()
+		body := &seekCloseTracker{ReadSeeker: strings.NewReader("data")}
+		request, _ := http.NewRequest(http.MethodPost, server.URL, body)
+		client := &http.Client{Transport: NewRoundTripperWithExecutor(nil, executor)}
+
+		resp, err := client.Do(request)
+
+		assert.NoError(t, err)
+		assert.Equal(t, 200, resp.StatusCode)
+		assert.Equal(t, 1, body.CloseCalls())
+	})
+}
+
+// seekCloseTracker is an io.ReadSeeker and an io.Closer, which is the shape of *os.File.
+type seekCloseTracker struct {
+	io.ReadSeeker
+	closeCalls atomic.Int32
+}
+
+func (s *seekCloseTracker) Close() error {
+	s.closeCalls.Add(1)
+	return nil
+}
+
+func (s *seekCloseTracker) CloseCalls() int { return int(s.closeCalls.Load()) }
 
 // Asserts that the original request body is closed once per execution, not once per attempt.
 func TestRequestBodyClosedAfterRetries(t *testing.T) {
@@ -659,7 +705,7 @@ func TestBodyReader(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			bodyFunc, err := requestBodyReader(tc.input)
+			bodyFunc, _, err := requestBodyReader(tc.input)
 			if tc.shouldError {
 				assert.Error(t, err)
 				return

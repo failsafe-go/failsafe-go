@@ -117,9 +117,14 @@ func (r *Request) Do() (*http.Response, error) {
 }
 
 func doRequest(request *http.Request, executor failsafe.Executor[*http.Response], reqFn func(r *http.Request) (*http.Response, error)) (resp *http.Response, e error) {
-	bodyFunc, err := requestBodyReader(request.Body)
+	bodyFunc, bodyCloser, err := requestBodyReader(request.Body)
 	if err != nil {
 		return nil, err
+	}
+	// A ReadSeeker that is also a Closer, such as *os.File, is handed to each attempt as a
+	// NopCloser, so the transport never closes it. Close it once here, after every attempt.
+	if bodyCloser != nil {
+		defer bodyCloser.Close()
 	}
 
 	cancelOnNoResponse := func(r *http.Response, cancel context.CancelCauseFunc) {
@@ -186,31 +191,41 @@ func doRequest(request *http.Request, executor failsafe.Executor[*http.Response]
 }
 
 // requestBodyReader returns a function that can repeatedly read the untypedBody of an http.Request.
-func requestBodyReader(untypedBody any) (func() (io.Reader, error), error) {
+// When the body is an io.ReadSeeker that is also an io.Closer, the closer is returned so the caller can close it
+// once after every attempt has finished. Closing it earlier would make later attempts fail, and the per-attempt
+// reader is a NopCloser, so the transport never sees the original body.
+func requestBodyReader(untypedBody any) (func() (io.Reader, error), io.Closer, error) {
 	switch body := untypedBody.(type) {
 	case nil:
-		return nil, nil
+		return nil, nil, nil
 
 	case *bytes.Buffer:
 		return func() (io.Reader, error) {
 			return bytes.NewReader(body.Bytes()), nil
-		}, nil
+		}, nil, nil
 
 	// Match bytes.Reader first to avoid seeking via ReadSeeker match
 	case *bytes.Reader:
 		buf, err := io.ReadAll(body)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		return func() (io.Reader, error) {
 			return bytes.NewReader(buf), nil
-		}, nil
+		}, nil, nil
 
 	case io.ReadSeeker:
+		var closer io.Closer
+		if c, ok := body.(io.Closer); ok {
+			closer = c
+		}
 		return func() (io.Reader, error) {
 			_, err := body.Seek(0, 0)
-			return io.NopCloser(body), err
-		}, nil
+			if err != nil {
+				return nil, err
+			}
+			return io.NopCloser(body), nil
+		}, closer, nil
 
 	case io.Reader:
 		if closer, ok := body.(io.Closer); ok {
@@ -218,17 +233,17 @@ func requestBodyReader(untypedBody any) (func() (io.Reader, error), error) {
 		}
 		buf, err := io.ReadAll(body)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		return func() (io.Reader, error) {
 			if len(buf) == 0 {
 				return http.NoBody, nil
 			}
 			return bytes.NewReader(buf), nil
-		}, nil
+		}, nil, nil
 
 	default:
-		return nil, fmt.Errorf("unsupported body type %T", untypedBody)
+		return nil, nil, fmt.Errorf("unsupported body type %T", untypedBody)
 	}
 }
 
