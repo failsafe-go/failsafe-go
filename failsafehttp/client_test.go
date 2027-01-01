@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/bulkhead"
@@ -640,6 +642,47 @@ func TestRequestBodyClosedAfterRetries(t *testing.T) {
 		assert.Equal(t, 200, resp.StatusCode)
 		assert.Equal(t, 1, body.CloseCalls())
 	})
+}
+
+func TestBodyReaderOverlappingAttempts(t *testing.T) {
+	const payload = "one complete upload"
+	f, err := os.CreateTemp(t.TempDir(), "upload")
+	require.NoError(t, err)
+	defer f.Close()
+	_, err = f.WriteString(payload)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name string
+		body io.ReadSeeker
+	}{
+		{"file", f},
+		{"seek only", struct{ io.ReadSeeker }{f}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			open, err := requestBodyReader(tc.body)
+			require.NoError(t, err)
+
+			// Start a hedge after the first attempt has already sent a prefix.
+			first, err := open()
+			require.NoError(t, err)
+			prefix := make([]byte, 4)
+			_, err = io.ReadFull(first, prefix)
+			require.NoError(t, err)
+			hedge, err := open()
+			require.NoError(t, err)
+			otherPrefix := make([]byte, 7)
+			_, err = io.ReadFull(hedge, otherPrefix)
+			require.NoError(t, err)
+
+			rest, err := io.ReadAll(first)
+			require.NoError(t, err)
+			otherRest, err := io.ReadAll(hedge)
+			require.NoError(t, err)
+			assert.Equal(t, payload, string(prefix)+string(rest))
+			assert.Equal(t, payload, string(otherPrefix)+string(otherRest))
+		})
+	}
 }
 
 func TestBodyReader(t *testing.T) {

@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/failsafe-go/failsafe-go"
@@ -207,9 +209,16 @@ func requestBodyReader(untypedBody any) (func() (io.Reader, error), error) {
 		}, nil
 
 	case io.ReadSeeker:
+		// Hedges may still be reading when another attempt starts. Give each
+		// attempt its own cursor without buffering large uploads.
+		if r, ok := body.(io.ReaderAt); ok {
+			return func() (io.Reader, error) {
+				return io.NewSectionReader(r, 0, math.MaxInt64), nil
+			}, nil
+		}
+		var mu sync.Mutex
 		return func() (io.Reader, error) {
-			_, err := body.Seek(0, 0)
-			return io.NopCloser(body), err
+			return &attemptReader{body: body, mu: &mu}, nil
 		}, nil
 
 	case io.Reader:
@@ -230,6 +239,25 @@ func requestBodyReader(untypedBody any) (func() (io.Reader, error), error) {
 	default:
 		return nil, fmt.Errorf("unsupported body type %T", untypedBody)
 	}
+}
+
+// attemptReader is used for seekable bodies without ReadAt. Positioning
+// and reading must be atomic with respect to every other attempt.
+type attemptReader struct {
+	body   io.ReadSeeker
+	mu     *sync.Mutex
+	offset int64
+}
+
+func (r *attemptReader) Read(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, err := r.body.Seek(r.offset, io.SeekStart); err != nil {
+		return 0, err
+	}
+	n, err := r.body.Read(p)
+	r.offset += int64(n)
+	return n, err
 }
 
 // bodyWithCancel wraps a response body and calls the cancel functions when the body is closed.
