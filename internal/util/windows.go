@@ -5,151 +5,6 @@ import (
 	"time"
 )
 
-// MovingSum maintains a sum over a moving window.
-//
-// This type is not concurrency safe.
-type MovingSum struct {
-	// For variation and covariance
-	samples []float64
-	size    int
-	index   int
-
-	// Moving sum fields
-	sumY       float64 // Y values are the samples
-	sumSquares float64
-}
-
-func NewMovingSum(capacity uint) MovingSum {
-	return MovingSum{samples: make([]float64, capacity)}
-}
-
-// Add adds the value to the window if it's non-zero, updates the sums, and returns the old value along with whether the
-// window is full.
-func (r *MovingSum) Add(value float64) (oldValue float64, full bool) {
-	if value != 0 {
-		if r.size == len(r.samples) {
-			full = true
-
-			// Remove oldest value
-			oldValue = r.samples[r.index]
-			r.sumY -= oldValue
-			r.sumSquares -= oldValue * oldValue
-		} else {
-			r.size++
-		}
-
-		// Add new value
-		r.samples[r.index] = value
-
-		// Update rolling computations
-		r.sumY += value
-		r.sumSquares += value * value
-
-		// Move index forward
-		r.index = (r.index + 1) % len(r.samples)
-	}
-
-	return oldValue, full
-}
-
-// CalculateCV calculates the coefficient of variation (relative variance), mean, and variance for the sum. Returns NaN
-// values if there are < 2 samples, the variance is < 0, or the mean is 0.
-func (r *MovingSum) CalculateCV() (cv, mean, variance float64) {
-	if r.size < 2 {
-		return math.NaN(), math.NaN(), math.NaN()
-	}
-
-	mean = r.sumY / float64(r.size)
-	variance = (r.sumSquares / float64(r.size)) - (mean * mean)
-	if variance < 0 || mean == 0 {
-		return math.NaN(), math.NaN(), math.NaN()
-	}
-
-	cv = math.Sqrt(variance) / mean
-	return cv, mean, variance
-}
-
-// Reset resets the sum to its initial state.
-func (r *MovingSum) Reset() {
-	for i := range r.samples {
-		r.samples[i] = 0
-	}
-	r.size = 0
-	r.index = 0
-	r.sumY = 0
-	r.sumSquares = 0
-}
-
-// CorrelationWindow maintains the correlation between two rolling windows.
-//
-// This type is not concurrency safe.
-type CorrelationWindow struct {
-	warmupSamples uint8
-
-	// Mutable state
-	xSamples  MovingSum
-	ySamples  MovingSum
-	corrSumXY float64
-}
-
-func NewCorrelationWindow(capacity uint, warmupSamples uint8) CorrelationWindow {
-	return CorrelationWindow{
-		warmupSamples: warmupSamples,
-		xSamples:      NewMovingSum(capacity),
-		ySamples:      NewMovingSum(capacity),
-	}
-}
-
-// Add adds the values to the window and returns the current correlation coefficient.
-// Returns a value between 0 and 1 when a correlation between increasing x and y values is present.
-// Returns a value between -1 and 0 when a correlation between increasing x and decreasing y values is present.
-// Returns 0 values if < warmup or low CV (< .01)
-func (w *CorrelationWindow) Add(x, y float64) (correlation, cvX, cvY float64) {
-	if math.IsInf(x, 0) || math.IsInf(y, 0) {
-		return 0, 0, 0
-	}
-
-	oldX, full := w.xSamples.Add(x)
-	oldY, _ := w.ySamples.Add(y)
-	cvX, meanX, varX := w.xSamples.CalculateCV()
-	cvY, meanY, varY := w.ySamples.CalculateCV()
-
-	if full {
-		// Remove old value
-		w.corrSumXY -= oldX * oldY
-	}
-
-	// Add new value
-	w.corrSumXY += x * y
-
-	if math.IsNaN(cvX) || math.IsNaN(cvY) {
-		return 0, 0, 0
-	}
-
-	// Ignore warmup
-	if w.xSamples.size < int(w.warmupSamples) {
-		return 0, 0, 0
-	}
-
-	// Ignore measurements that vary by less than 1%
-	minCV := 0.01
-	if cvX < minCV || cvY < minCV {
-		return 0, cvX, cvY
-	}
-
-	covariance := (w.corrSumXY / float64(w.xSamples.size)) - (meanX * meanY)
-	correlation = covariance / (math.Sqrt(varX) * math.Sqrt(varY))
-
-	return correlation, cvX, cvY
-}
-
-// Reset resets the window to its initial state.
-func (w *CorrelationWindow) Reset() {
-	w.xSamples.Reset()
-	w.ySamples.Reset()
-	w.corrSumXY = 0
-}
-
 // MaxWindow maintains the maximum value over a sliding time window using a monotonic deque.
 // This provides O(1) amortized insertion and O(1) max retrieval.
 //
@@ -252,4 +107,58 @@ func (w *BucketedWindow[T]) Reset() {
 	}
 	w.ResetFn(&w.Summary)
 	w.HeadTime = 0
+}
+
+// SlopeWindow maintains the relative slope between two rolling windows, which is the percentage that y changes by when x
+// changes by 1%.
+//
+// This type is not concurrency safe.
+type SlopeWindow struct {
+	xLogs, yLogs []float64
+	index        int
+	size         int
+}
+
+// NewSlopeWindow creates a SlopeWindow for up to capacity values.
+func NewSlopeWindow(capacity uint) SlopeWindow {
+	return SlopeWindow{xLogs: make([]float64, capacity), yLogs: make([]float64, capacity)}
+}
+
+// Add adds the values, which must be positive, and returns the current slope and its standard error. Returns NaNs if there
+// are < 5 values or if x varies by less than ~1%, since the slope is unknown.
+func (w *SlopeWindow) Add(x, y float64) (slope, stdErr float64) {
+	w.xLogs[w.index], w.yLogs[w.index] = math.Log(x), math.Log(y)
+	w.index = (w.index + 1) % len(w.xLogs)
+	w.size = min(w.size+1, len(w.xLogs))
+	if w.size < 5 {
+		return math.NaN(), math.NaN()
+	}
+
+	n := float64(w.size)
+	var meanX, meanY, covariance, variance float64
+	for i := range w.size {
+		meanX += w.xLogs[i] / n
+		meanY += w.yLogs[i] / n
+	}
+	for i := range w.size {
+		dx := w.xLogs[i] - meanX
+		covariance += dx * (w.yLogs[i] - meanY) / n
+		variance += dx * dx / n
+	}
+	if math.Sqrt(variance) < .01 {
+		return math.NaN(), math.NaN()
+	}
+	slope = covariance / variance
+
+	var residuals float64
+	for i := range w.size {
+		residual := w.yLogs[i] - meanY - slope*(w.xLogs[i]-meanX)
+		residuals += residual * residual
+	}
+	return slope, math.Sqrt(residuals / (n - 2) / (n * variance))
+}
+
+// Reset resets the window to its initial state.
+func (w *SlopeWindow) Reset() {
+	w.index, w.size = 0, 0
 }
